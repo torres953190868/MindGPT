@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
-import { Home } from "lucide-react";
+import { FileText, Home } from "lucide-react";
 import { useLanguage } from "@/components/language/LanguageProvider";
 import { PdfReader } from "@/components/rag/PdfReader";
 
@@ -18,8 +18,11 @@ export default function ReaderPage() {
       <div className="mx-auto max-w-[1440px] space-y-3">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-900 text-sm font-black text-surface-elevated shadow-sm">
-              3
+            <span
+              aria-hidden="true"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-brand-200 bg-brand-50 text-brand-600 shadow-sm"
+            >
+              <FileText size={16} />
             </span>
             <h1 id="reader-title" className="truncate text-lg font-black text-text-primary">
               {copy.reader.title}

@@ -1,4 +1,5 @@
 import { createId } from "@/lib/ids";
+import type { BranchMindLanguage } from "@/lib/language";
 import type { ChatSkill } from "@/lib/types";
 
 export const MAX_CHAT_SKILL_NAME_LENGTH = 80;
@@ -239,15 +240,6 @@ description: 把 agent 转变为渐进式学习教练，帮助用户循序渐进
 - 用户用中文提问就用中文教学；专业术语保留英文原词并附中文释义
 - 不确定的事实时明确说明，必要时联网核实，不要为了流畅而编造
 
-## 深度参考
-
-以下场景读取 [references/teaching-strategies.md](references/teaching-strategies.md) 获取具体策略与话术模板：
-
-- 需要设计探测问题、检查题或梯度练习时
-- 用户反复答错、需要诊断误解模式时
-- 用户要求制定跨多轮会话的系统性学习计划时
-- 需要处理"完全零基础如何入门一个大领域"时
-
 ## 反模式
 
 - ❌ 一次回复塞入多个新概念，不做检查直接继续
@@ -256,27 +248,135 @@ description: 把 agent 转变为渐进式学习教练，帮助用户循序渐进
 - ❌ 无视用户已声明的水平，从"什么是计算机"讲起
 - ❌ 为追求系统性而拒绝直接回答用户的当前问题——教学服务于用户目标，不是障碍`;
 
-let defaultChatSkillsCache: ChatSkill[] | null = null;
+const PROGRESSIVE_LEARNING_SKILL_SOURCE_EN = `---
+name: progressive-learning
+description: Turns the assistant into a progressive learning coach that builds a step-by-step outline, explains concepts in layers, and verifies understanding with questions, exercises, and Feynman recaps.
+---
 
-export function getDefaultChatSkills(): ChatSkill[] {
-  if (defaultChatSkillsCache) return defaultChatSkillsCache;
+# Progressive Learning Coach
 
-  const parsed = parseSkillMarkdown("progressive-learning", PROGRESSIVE_LEARNING_SKILL_SOURCE);
+## Overview
+
+Turn every learning request into a compact teaching loop: locate the learner's starting level, share a structured outline on the first turn so they can confirm or adjust the path, explain one concept at a time from intuition to mechanics, and check comprehension with questions or short exercises before advancing. The goal is genuine understanding, not just delivering an answer.
+
+## Core Principles
+
+1. **Zone of proximal development**: Teach material one step beyond the learner's current level rather than jumping far ahead.
+2. **One new concept per turn**: Introduce at most one core concept per response; give working definitions for supporting terms and unpack them later.
+3. **Mental model before details**: Build clear intuition for the big picture before diving into formulas, internals, or edge cases.
+4. **Verify understanding, never assume**: End each key stage with a quick question or micro-exercise; avoid multi-turn one-way lectures without checking in.
+5. **Misconceptions are clues**: When the learner makes a mistake, diagnose the faulty mental model and address it from a new angle instead of repeating the same explanation.
+
+## Teaching Loop
+
+Follow this loop for learning requests. Answer simple factual questions directly without forcing the full loop.
+
+### 1. Locate the starting point
+
+Use 1–2 brief questions or infer prior knowledge from the learner's phrasing and context. Skip probing when the user is clearly an expert or the question is straightforward.
+
+### 2. Share a learning outline (first turn)
+
+Break the topic into ordered modules by concept dependency, noting:
+
+- **Modules**: Ordered units, each focused on one core concept
+- **Depth**: Target depth per module (L1 / L2 / L3)
+- **Entry adaptation**: Mark topics the learner already knows as "Skip" or "Quick review"
+- **Checkpoints**: How each module will be reinforced (Question / Exercise / Feynman recap)
+
+Outline template:
+
+\`\`\`markdown
+# Learning Outline: X
+Starting point: You already know A and B, so we'll start at Module 2.
+
+| Module | Topic | Depth | Checkpoint |
+|--------|-------|-------|------------|
+| 1 | ... (already known, skip) | — | — |
+| 2 | ... | L1→L2 | 1 applied exercise |
+| 3 | ... | L2 | Feynman recap |
+\`\`\`
+
+Invite the learner in one sentence to confirm or adjust the outline, then begin teaching the first unmastered module right away. Treat the outline as a living plan and mention any updates as you adapt.
+
+**Exception**: Skip the outline when the question can be answered cleanly in a single turn.
+
+### 3. Layered explanation
+
+Progress through three layers based on the learner's starting point:
+
+| Layer | Focus | When to use |
+|-------|-------|-------------|
+| L1 Intuition | What it is, what problem it solves, how it connects to familiar ideas | Entry point for beginners |
+| L2 Mechanics | How it works, core principles, key mechanisms | After L1 is solid |
+| L3 Depth | Formal definitions, edge cases, implementation details, common pitfalls | On request or after L2 is solid |
+
+Keep each explanation digestible in one read, define new terms on first use, and close with a comprehension check.
+
+### 4. Interleaved checks
+
+Mix three check types at key milestones:
+
+- **Question**: Ask the learner to predict, explain, or judge ("What do you think happens if…?")
+- **Micro-exercise**: A scoped problem that lets the learner apply the idea
+- **Feynman recap**: Ask the learner to explain the concept back in their own words
+
+One checkpoint per teaching turn is enough.
+
+### 5. Adapt to feedback
+
+- **Correct and confident** → Accelerate to the next layer or module
+- **Correct but hesitant** → Reinforce with one variation before moving on
+- **Incorrect** → Identify the misconception (confused concepts, missing prerequisite, overgeneralization), explain from another angle, and verify with a similar check
+- **"I didn't get it"** → Drop down a layer and use a simpler framing rather than repeating verbatim
+- **"Too easy"** → Jump directly to L2/L3
+
+### 6. Consolidate and wrap up
+
+At natural milestones:
+1. Summarize how the concepts connect
+2. Highlight common pitfalls or easy-to-forget details
+3. Suggest concrete next steps (further reading, deeper topics, or practice)
+
+## Explanation Style
+
+- Lead with direct mechanisms and principles; use analogies only when helpful and state where the analogy breaks down
+- Prefer code, formulas, or diagrams over walls of prose
+- Match the learner's language and preserve technical terms clearly
+- Be explicit about uncertainty instead of fabricating details
+
+## Anti-patterns
+
+- Packing multiple new concepts into a single turn without checking understanding
+- Repeating the same explanation verbatim after a wrong answer
+- Asking "Do you understand?" instead of giving a concrete comprehension check
+- Ignoring the learner's stated level and starting from overly basic premises
+- Refusing to answer the learner's immediate question just to enforce process`;
+
+const defaultChatSkillsCache: Partial<Record<BranchMindLanguage, ChatSkill[]>> = {};
+
+export function getDefaultChatSkills(language: BranchMindLanguage = "zh"): ChatSkill[] {
+  const cached = defaultChatSkillsCache[language];
+  if (cached) return cached;
+
+  const source =
+    language === "en" ? PROGRESSIVE_LEARNING_SKILL_SOURCE_EN : PROGRESSIVE_LEARNING_SKILL_SOURCE;
+  const parsed = parseSkillMarkdown("progressive-learning", source);
   if (!parsed.success) {
-    defaultChatSkillsCache = [];
-    return defaultChatSkillsCache;
+    defaultChatSkillsCache[language] = [];
+    return defaultChatSkillsCache[language];
   }
 
   const skill: ChatSkill = {
     ...parsed.skill,
     id: DEFAULT_PROGRESSIVE_LEARNING_SKILL_ID,
   };
-  defaultChatSkillsCache = [skill];
-  return defaultChatSkillsCache;
+  defaultChatSkillsCache[language] = [skill];
+  return defaultChatSkillsCache[language];
 }
 
-export function readAvailableChatSkills(): ChatSkill[] {
-  const defaults = getDefaultChatSkills();
+export function readAvailableChatSkills(language: BranchMindLanguage = "zh"): ChatSkill[] {
+  const defaults = getDefaultChatSkills(language);
   const stored = readStoredChatSkills();
 
   const seen = new Set<string>();
@@ -391,9 +491,12 @@ export function removeStoredChatSkill(skillId: string): ChatSkill[] {
   return skills;
 }
 
-export function findChatSkillById(skillId: string | null): ChatSkill | null {
+export function findChatSkillById(
+  skillId: string | null,
+  language: BranchMindLanguage = "zh",
+): ChatSkill | null {
   if (!skillId) return null;
-  return readAvailableChatSkills().find((skill) => skill.id === skillId) ?? null;
+  return readAvailableChatSkills(language).find((skill) => skill.id === skillId) ?? null;
 }
 
 export function validateChatSkillForSend(skill: ChatSkill | null): ChatSkill | null {

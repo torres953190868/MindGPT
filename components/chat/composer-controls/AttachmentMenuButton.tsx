@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useLanguage } from "@/components/language/LanguageProvider";
@@ -324,42 +325,62 @@ export function AttachmentMenuButton({
                         const isDefault = isDefaultChatSkill(skill.id);
 
                         return (
-                          <button
+                          <div
                             key={skill.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => controls.selectSkill(skill.id)}
-                            data-testid="skill-option"
-                            className={`chat-menu-highlightable flex w-full min-w-0 items-center gap-3 rounded-[12px] px-3 py-2 text-left transition focus:outline-none focus:ring-2 focus:ring-brand-300 ${
-                              isSelected
-                                ? "bg-white text-brand-800"
-                                : "text-neutral-700 hover:bg-white"
-                            }`}
+                            className="flex w-full min-w-0 items-center gap-1"
                           >
-                            <span className="chat-menu-item-icon grid h-8 w-8 shrink-0 place-items-center rounded-[10px] border border-neutral-200 bg-white text-brand-600">
-                              <Sparkles size={16} />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-2">
-                                <span className="block truncate text-sm font-black">
-                                  {skill.name}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => controls.selectSkill(skill.id)}
+                              data-testid="skill-option"
+                              className={`chat-menu-highlightable flex min-w-0 flex-1 items-center gap-3 rounded-[12px] px-3 py-2 text-left transition focus:outline-none focus:ring-2 focus:ring-brand-300 ${
+                                isSelected
+                                  ? "bg-white text-brand-800"
+                                  : "text-neutral-700 hover:bg-white"
+                              }`}
+                            >
+                              <span className="chat-menu-item-icon grid h-8 w-8 shrink-0 place-items-center rounded-[10px] border border-neutral-200 bg-white text-brand-600">
+                                <Sparkles size={16} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-2">
+                                  <span className="block truncate text-sm font-black">
+                                    {skill.name}
+                                  </span>
+                                  {isDefault && (
+                                    <span className="chat-menu-item-badge shrink-0 rounded-full border border-brand-200 bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-700">
+                                      {copy.chat.skillDefault}
+                                    </span>
+                                  )}
                                 </span>
-                                {isDefault && (
-                                  <span className="chat-menu-item-badge shrink-0 rounded-full border border-brand-200 bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-700">
-                                    {copy.chat.skillDefault}
+                                {skill.description && (
+                                  <span className="block truncate text-xs font-bold text-neutral-500">
+                                    {skill.description}
                                   </span>
                                 )}
                               </span>
-                              {skill.description && (
-                                <span className="block truncate text-xs font-bold text-neutral-500">
-                                  {skill.description}
-                                </span>
+                              {isSelected && (
+                                <Check size={16} className="shrink-0 text-brand-700" />
                               )}
-                            </span>
-                            {isSelected && (
-                              <Check size={16} className="shrink-0 text-brand-700" />
+                            </button>
+                            {!isDefault && (
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  controls.removeImportedSkill(skill.id);
+                                }}
+                                disabled={controls.controlsBusy}
+                                aria-label={copy.chat.skillDelete}
+                                title={copy.chat.skillDelete}
+                                data-testid="delete-skill-button"
+                                className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-danger-50 hover:text-danger-600 focus:outline-none focus:ring-2 focus:ring-danger-200 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
 

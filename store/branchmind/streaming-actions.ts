@@ -34,6 +34,29 @@ import type {
   RegenerateRollback,
 } from "./types";
 
+let activeStreamAbortController: AbortController | null = null;
+
+function beginActiveStream(): AbortController {
+  const controller = new AbortController();
+  activeStreamAbortController = controller;
+  return controller;
+}
+
+function finishActiveStream(controller: AbortController): void {
+  if (activeStreamAbortController === controller) {
+    activeStreamAbortController = null;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 export async function regenerateNodeInPlace(
   set: BranchMindSet,
   get: BranchMindGet,
@@ -68,6 +91,8 @@ export async function regenerateNodeInPlace(
     title: draft.project.title === project.title ? undefined : project.title,
   };
 
+  const abortController = beginActiveStream();
+
   set({
     projects: replaceProject(state.projects, draft.project),
     selectedNodeId: nodeId,
@@ -78,6 +103,7 @@ export async function regenerateNodeInPlace(
   });
 
   const deltaBatch = createTextDeltaBatch((contentDelta) => {
+    if (abortController.signal.aborted) return;
     set((current) => {
       const currentProject = current.projects.find((item) => item.id === project.id);
       if (!currentProject) return current;
@@ -104,6 +130,7 @@ export async function regenerateNodeInPlace(
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           instruction,
           userMessageId,
@@ -114,59 +141,88 @@ export async function regenerateNodeInPlace(
         }),
       });
 
-      await readNodeStreamingEvents(response, (event) => {
-        if (event.type === "delta") {
-          deltaBatch.push(event.contentDelta);
-          return;
-        }
+      await readNodeStreamingEvents(
+        response,
+        (event) => {
+          if (event.type === "delta") {
+            deltaBatch.push(event.contentDelta);
+            return;
+          }
 
-        completed = true;
-        deltaBatch.flushNow();
-        const pendingSync = get().pendingProjectSyncs[event.project.id];
-        const matchesPendingSync =
-          pendingSync?.nodeId === nodeId &&
-          pendingSync.assistantMessageId === draft.assistantMessageId;
-        if (matchesPendingSync) clearPendingSyncRecord(event.project.id);
+          completed = true;
+          deltaBatch.flushNow();
+          const pendingSync = get().pendingProjectSyncs[event.project.id];
+          const matchesPendingSync =
+            pendingSync?.nodeId === nodeId &&
+            pendingSync.assistantMessageId === draft.assistantMessageId;
+          if (matchesPendingSync) clearPendingSyncRecord(event.project.id);
 
-        set((current) => {
-          const currentProject = current.projects.find((item) => item.id === event.project.id);
-          const nextProjects = currentProject
-            ? replaceProject(current.projects, {
-                ...currentProject,
-                title: event.project.title,
-                updatedAt: newestTimestamp(currentProject.updatedAt, event.project.updatedAt),
-                nodes: { ...currentProject.nodes, [event.node.id]: event.node },
-              })
-            : replaceProject(current.projects, event.project);
+          set((current) => {
+            const currentProject = current.projects.find((item) => item.id === event.project.id);
+            const nextProjects = currentProject
+              ? replaceProject(current.projects, {
+                  ...currentProject,
+                  title: event.project.title,
+                  updatedAt: newestTimestamp(currentProject.updatedAt, event.project.updatedAt),
+                  nodes: { ...currentProject.nodes, [event.node.id]: event.node },
+                })
+              : replaceProject(current.projects, event.project);
 
-          return {
-            projects: nextProjects,
-            selectedNodeId: event.node.id,
-            creatingNodeId: null,
-            streamingNodeId: null,
-            streamingMessageId: null,
-            pendingProjectSyncs: matchesPendingSync
-              ? Object.fromEntries(
-                  Object.entries(current.pendingProjectSyncs).filter(
-                    ([pendingProjectId]) => pendingProjectId !== event.project.id,
-                  ),
-                )
-              : current.pendingProjectSyncs,
-          };
-        });
-      });
+            return {
+              projects: nextProjects,
+              selectedNodeId: event.node.id,
+              creatingNodeId: null,
+              streamingNodeId: null,
+              streamingMessageId: null,
+              pendingProjectSyncs: matchesPendingSync
+                ? Object.fromEntries(
+                    Object.entries(current.pendingProjectSyncs).filter(
+                      ([pendingProjectId]) => pendingProjectId !== event.project.id,
+                    ),
+                  )
+                : current.pendingProjectSyncs,
+            };
+          });
+        },
+        abortController.signal,
+      );
 
       if (!completed) throw new Error("Streaming response ended before completion.");
     } catch (error) {
       deltaBatch.cancel();
+      const aborted = abortController.signal.aborted || isAbortError(error);
+      const currentPendingSync = get().pendingProjectSyncs[project.id];
+      const matchesPendingSync =
+        currentPendingSync?.nodeId === nodeId &&
+        currentPendingSync.assistantMessageId === draft.assistantMessageId;
+
+      if (aborted) {
+        if (matchesPendingSync) clearPendingSyncRecord(project.id);
+        set((current) => ({
+          projects: completed
+            ? current.projects
+            : rollbackRegeneratedMessages(current.projects, project.id, rollback),
+          selectedNodeId: nodeId,
+          creatingNodeId: null,
+          streamingNodeId: null,
+          streamingMessageId: null,
+          pendingProjectSyncs: matchesPendingSync
+            ? Object.fromEntries(
+                Object.entries(current.pendingProjectSyncs).filter(
+                  ([pendingProjectId]) => pendingProjectId !== project.id,
+                ),
+              )
+            : current.pendingProjectSyncs,
+          aiError: null,
+        }));
+        return;
+      }
+
       const errorMessage = isNodeConflictError(error)
         ? getNodeConflictErrorMessage()
         : getErrorMessage(error);
-      const currentPendingSync = get().pendingProjectSyncs[project.id];
       const failedPendingSync =
-        !completed &&
-        currentPendingSync?.nodeId === nodeId &&
-        currentPendingSync.assistantMessageId === draft.assistantMessageId
+        !completed && matchesPendingSync && currentPendingSync
           ? {
               ...currentPendingSync,
               status: "failed" as const,
@@ -190,6 +246,8 @@ export async function regenerateNodeInPlace(
           : current.pendingProjectSyncs,
         aiError: errorMessage,
       }));
+    } finally {
+      finishActiveStream(abortController);
     }
   })();
 
@@ -221,6 +279,8 @@ export async function populateBlankNodeInPlace(
   const draft = createPopulatingBlankNodeProject(project, nodeId, trimmed, attachments);
   if (!draft) return false;
 
+  const abortController = beginActiveStream();
+
   set({
     projects: replaceProject(state.projects, draft.project),
     selectedNodeId: nodeId,
@@ -231,6 +291,7 @@ export async function populateBlankNodeInPlace(
   });
 
   const deltaBatch = createTextDeltaBatch((contentDelta) => {
+    if (abortController.signal.aborted) return;
     set((current) => {
       const currentProject = current.projects.find((item) => item.id === project.id);
       if (!currentProject) return current;
@@ -257,6 +318,7 @@ export async function populateBlankNodeInPlace(
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           instruction: trimmed,
           attachments,
@@ -265,34 +327,54 @@ export async function populateBlankNodeInPlace(
         }),
       });
 
-      await readNodeStreamingEvents(response, (event) => {
-        if (event.type === "delta") {
-          deltaBatch.push(event.contentDelta);
-          return;
-        }
+      await readNodeStreamingEvents(
+        response,
+        (event) => {
+          if (event.type === "delta") {
+            deltaBatch.push(event.contentDelta);
+            return;
+          }
 
-        completed = true;
-        deltaBatch.flushNow();
-        set({
-          projects: replaceProject(get().projects, event.project),
-          selectedNodeId: event.node.id,
-          creatingNodeId: null,
-          streamingNodeId: null,
-          streamingMessageId: null,
-        });
-      });
+          completed = true;
+          deltaBatch.flushNow();
+          set({
+            projects: replaceProject(get().projects, event.project),
+            selectedNodeId: event.node.id,
+            creatingNodeId: null,
+            streamingNodeId: null,
+            streamingMessageId: null,
+          });
+        },
+        abortController.signal,
+      );
 
       if (!completed) throw new Error("Streaming response ended before completion.");
     } catch (error) {
       deltaBatch.cancel();
-      set((current) => ({
-        projects: completed ? current.projects : replaceProject(current.projects, project),
-        selectedNodeId: nodeId,
-        creatingNodeId: null,
-        streamingNodeId: null,
-        streamingMessageId: null,
-        aiError: getErrorMessage(error),
-      }));
+      const aborted = abortController.signal.aborted || isAbortError(error);
+      set((current) => {
+        const currentProject = current.projects.find((item) => item.id === project.id);
+        return {
+          projects:
+            completed || !currentProject
+              ? current.projects
+              : replaceProject(current.projects, {
+                  ...currentProject,
+                  nodes: {
+                    ...currentProject.nodes,
+                    [nodeId]: node,
+                  },
+                  updatedAt: project.updatedAt,
+                }),
+          selectedNodeId: nodeId,
+          creatingNodeId: null,
+          streamingNodeId: null,
+          streamingMessageId: null,
+          aiError: aborted ? null : getErrorMessage(error),
+        };
+      });
+    } finally {
+      finishActiveStream(abortController);
     }
   })();
 
@@ -331,6 +413,8 @@ export async function appendNodeMessageInPlace(
   const draft = createAppendingNodeMessageProject(project, nodeId, trimmed, attachments);
   if (!draft) return false;
 
+  const abortController = beginActiveStream();
+
   set({
     projects: replaceProject(state.projects, draft.project),
     selectedNodeId: nodeId,
@@ -341,6 +425,7 @@ export async function appendNodeMessageInPlace(
   });
 
   const deltaBatch = createTextDeltaBatch((contentDelta) => {
+    if (abortController.signal.aborted) return;
     set((current) => {
       const currentProject = current.projects.find((item) => item.id === project.id);
       if (!currentProject) return current;
@@ -369,6 +454,7 @@ export async function appendNodeMessageInPlace(
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
           body: JSON.stringify({
             instruction: trimmed,
             sourceText,
@@ -380,49 +466,56 @@ export async function appendNodeMessageInPlace(
         },
       );
 
-      await readNodeStreamingEvents(response, (event) => {
-        if (event.type === "delta") {
-          deltaBatch.push(event.contentDelta);
-          return;
-        }
+      await readNodeStreamingEvents(
+        response,
+        (event) => {
+          if (event.type === "delta") {
+            deltaBatch.push(event.contentDelta);
+            return;
+          }
 
-        completed = true;
-        deltaBatch.flushNow();
-        set((current) => {
-          const currentProject = current.projects.find(
-            (item) => item.id === event.project.id,
-          );
-          const nextProjects = currentProject
-            ? replaceProject(current.projects, {
-                ...currentProject,
-                title: event.project.title,
-                updatedAt: newestTimestamp(
-                  currentProject.updatedAt,
-                  event.project.updatedAt,
-                ),
-                nodes: {
-                  ...currentProject.nodes,
-                  [event.node.id]: event.node,
-                },
-              })
-            : replaceProject(current.projects, event.project);
+          completed = true;
+          deltaBatch.flushNow();
+          set((current) => {
+            const currentProject = current.projects.find(
+              (item) => item.id === event.project.id,
+            );
+            const nextProjects = currentProject
+              ? replaceProject(current.projects, {
+                  ...currentProject,
+                  title: event.project.title,
+                  updatedAt: newestTimestamp(
+                    currentProject.updatedAt,
+                    event.project.updatedAt,
+                  ),
+                  nodes: {
+                    ...currentProject.nodes,
+                    [event.node.id]: event.node,
+                  },
+                })
+              : replaceProject(current.projects, event.project);
 
-          return {
-            projects: nextProjects,
-            selectedNodeId: event.node.id,
-            creatingNodeId: null,
-            streamingNodeId: null,
-            streamingMessageId: null,
-          };
-        });
-      });
+            return {
+              projects: nextProjects,
+              selectedNodeId: event.node.id,
+              creatingNodeId: null,
+              streamingNodeId: null,
+              streamingMessageId: null,
+            };
+          });
+        },
+        abortController.signal,
+      );
 
       if (!completed) throw new Error("Streaming response ended before completion.");
     } catch (error) {
       deltaBatch.cancel();
-      const errorMessage = isNodeConflictError(error)
-        ? getNodeConflictErrorMessage()
-        : getErrorMessage(error);
+      const aborted = abortController.signal.aborted || isAbortError(error);
+      const errorMessage = aborted
+        ? null
+        : isNodeConflictError(error)
+          ? getNodeConflictErrorMessage()
+          : getErrorMessage(error);
 
       set((current) => {
         const currentProject = current.projects.find((item) => item.id === project.id);
@@ -446,6 +539,8 @@ export async function appendNodeMessageInPlace(
           aiError: errorMessage,
         };
       });
+    } finally {
+      finishActiveStream(abortController);
     }
   })();
 
@@ -503,6 +598,39 @@ export function createStreamingActions(
       });
     },
 
+    stopStreaming: () => {
+      const controller = activeStreamAbortController;
+      if (controller) {
+        activeStreamAbortController = null;
+        controller.abort();
+        return;
+      }
+
+      const state = get();
+      if (state.pendingInitialProjectStream) {
+        const { projectId } = state.pendingInitialProjectStream;
+        const pendingSync = state.pendingProjectSyncs[projectId];
+        if (pendingSync?.status === "synced") {
+          clearPendingSyncRecord(projectId);
+        }
+        set((current) => ({
+          pendingInitialProjectStream: null,
+          pendingProjectSyncs:
+            current.pendingProjectSyncs[projectId]?.status === "synced"
+              ? Object.fromEntries(
+                  Object.entries(current.pendingProjectSyncs).filter(
+                    ([pendingProjectId]) => pendingProjectId !== projectId,
+                  ),
+                )
+              : current.pendingProjectSyncs,
+          creatingNodeId: null,
+          streamingNodeId: null,
+          streamingMessageId: null,
+          aiError: null,
+        }));
+      }
+    },
+
     createChildNode: async (
       parentId,
       mode,
@@ -530,6 +658,8 @@ export function createStreamingActions(
       const draft = createDraftChildProject(project, parentId, mode, trimmed, attachments);
       if (!draft) return null;
 
+      const abortController = beginActiveStream();
+
       set({
         projects: replaceProject(state.projects, draft.project),
         selectedNodeId: draft.node.id,
@@ -540,6 +670,7 @@ export function createStreamingActions(
       });
 
       const deltaBatch = createTextDeltaBatch((contentDelta) => {
+        if (abortController.signal.aborted) return;
         set((current) => {
           const currentProject = current.projects.find((item) => item.id === project.id);
           if (!currentProject) return current;
@@ -566,6 +697,7 @@ export function createStreamingActions(
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
+            signal: abortController.signal,
             body: JSON.stringify({
               parentId,
               mode,
@@ -577,32 +709,37 @@ export function createStreamingActions(
             }),
           });
 
-          await readNodeStreamingEvents(response, (event) => {
-            if (event.type === "delta") {
-              deltaBatch.push(event.contentDelta);
-              return;
-            }
+          await readNodeStreamingEvents(
+            response,
+            (event) => {
+              if (event.type === "delta") {
+                deltaBatch.push(event.contentDelta);
+                return;
+              }
 
-            completed = true;
-            deltaBatch.flushNow();
-            set({
-              projects: replaceProject(get().projects, event.project),
-              selectedNodeId: event.node.id,
-              creatingNodeId: null,
-              streamingNodeId: null,
-              streamingMessageId: null,
-            });
-          });
+              completed = true;
+              deltaBatch.flushNow();
+              set({
+                projects: replaceProject(get().projects, event.project),
+                selectedNodeId: event.node.id,
+                creatingNodeId: null,
+                streamingNodeId: null,
+                streamingMessageId: null,
+              });
+            },
+            abortController.signal,
+          );
 
           if (!completed) throw new Error("Streaming response ended before completion.");
         } catch (error) {
           deltaBatch.cancel();
+          const aborted = abortController.signal.aborted || isAbortError(error);
           if (completed) {
             set({
               creatingNodeId: null,
               streamingNodeId: null,
               streamingMessageId: null,
-              aiError: getErrorMessage(error),
+              aiError: aborted ? null : getErrorMessage(error),
             });
             return;
           }
@@ -618,9 +755,11 @@ export function createStreamingActions(
               creatingNodeId: null,
               streamingNodeId: null,
               streamingMessageId: null,
-              aiError: getErrorMessage(error),
+              aiError: aborted ? null : getErrorMessage(error),
             };
           });
+        } finally {
+          finishActiveStream(abortController);
         }
       })();
 

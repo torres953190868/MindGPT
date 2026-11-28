@@ -31,6 +31,7 @@ export function WorkspaceShell({ projectId }: WorkspaceShellProps) {
   const startPendingInitialProjectStream = useBranchMindStore(
     (state) => state.startPendingInitialProjectStream,
   );
+  const stopStreaming = useBranchMindStore((state) => state.stopStreaming);
   const createChildNode = useBranchMindStore((state) => state.createChildNode);
   const appendNodeMessage = useBranchMindStore((state) => state.appendNodeMessage);
   const createBlankChildNode = useBranchMindStore(
@@ -143,6 +144,7 @@ export function WorkspaceShell({ projectId }: WorkspaceShellProps) {
       submitLabel: copy.workspace.send,
       autoFocus: true,
       isAwaitingPersistence: quickBranchPersistingNodeId === quickBranchNodeId,
+      onStop: streamingNodeId === quickBranchNodeId ? stopStreaming : undefined,
       onSubmit: async (instruction, attachments, modelSelection, skill) => {
         const populated = await populateBlankNode(
           quickBranchNodeId,
@@ -166,6 +168,8 @@ export function WorkspaceShell({ projectId }: WorkspaceShellProps) {
     populateBlankNode,
     quickBranchNodeId,
     quickBranchPersistingNodeId,
+    stopStreaming,
+    streamingNodeId,
   ]);
 
   if (!hydrated) {
@@ -229,6 +233,7 @@ export function WorkspaceShell({ projectId }: WorkspaceShellProps) {
       onToggleNode={toggleNodeCollapsed}
       onDeleteNode={deleteNode}
       onMoveNode={updateNodePosition}
+      onStopStreaming={streamingNodeId ? stopStreaming : undefined}
       syncFailure={
         pendingProjectSync?.status === "failed"
           ? {

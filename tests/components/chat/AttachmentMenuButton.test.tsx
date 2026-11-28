@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { addStoredChatSkill } from "@/lib/chat-skills";
 import { copy, renderWithProviders } from "../../setup/render";
 import { ComposerControlsHarness, MODEL_CATALOG, mockFetchRoutes } from "./composer-harness";
 
@@ -139,6 +140,60 @@ describe("AttachmentMenuButton", () => {
 
     await user.click(screen.getByRole("button", { name: copy.chat.skillRemove }));
     expect(screen.queryByTestId("active-skill-chip")).not.toBeInTheDocument();
+  });
+
+  it("shows localized built-in skill descriptions and allows deleting only imported skills", async () => {
+    mockFetchRoutes(KNOWLEDGE_ROUTES);
+    addStoredChatSkill({
+      id: "skill_custom_1",
+      name: "socratic-tutor",
+      description: "Ask guiding questions before revealing answers.",
+      instructions: "Guide the learner with Socratic questions.",
+      version: "1234abcd",
+    });
+
+    const { user } = renderWithProviders(<ComposerControlsHarness />, { language: "en" });
+
+    await user.click(getAttachmentButton());
+    await user.click(screen.getByTestId("skill-menu-button"));
+
+    const skillMenu = screen.getByTestId("skill-document-menu");
+    const options = within(skillMenu).getAllByTestId("skill-option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent("progressive-learning");
+    expect(options[0]).toHaveTextContent("progressive learning coach");
+    expect(options[1]).toHaveTextContent("socratic-tutor");
+
+    // Only the imported skill has a delete button (the built-in default does not).
+    const deleteButtons = within(skillMenu).getAllByTestId("delete-skill-button");
+    expect(deleteButtons).toHaveLength(1);
+    expect(deleteButtons[0]).toHaveAttribute("aria-label", copy.chat.skillDelete);
+
+    // Select the imported skill first, then reopen and delete it — should also clear active chip.
+    await user.click(options[1]);
+    expect(screen.getByTestId("active-skill-chip")).toHaveTextContent("socratic-tutor");
+
+    await user.click(getAttachmentButton());
+    await user.click(screen.getByTestId("skill-menu-button"));
+    const reopenedMenu = screen.getByTestId("skill-document-menu");
+    await user.click(within(reopenedMenu).getByTestId("delete-skill-button"));
+
+    expect(within(reopenedMenu).getAllByTestId("skill-option")).toHaveLength(1);
+    expect(within(reopenedMenu).queryByTestId("delete-skill-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("active-skill-chip")).not.toBeInTheDocument();
+  });
+
+  it("loads the Chinese built-in skill description when rendered with Chinese language", async () => {
+    mockFetchRoutes(KNOWLEDGE_ROUTES);
+    const { user } = renderWithProviders(<ComposerControlsHarness />, { language: "zh" });
+
+    await user.click(screen.getByTestId("add-message-attachment-button"));
+    await user.click(screen.getByTestId("skill-menu-button"));
+
+    const skillMenu = screen.getByTestId("skill-document-menu");
+    const [defaultOption] = within(skillMenu).getAllByTestId("skill-option");
+    expect(defaultOption).toHaveTextContent("渐进式学习教练");
+    expect(within(skillMenu).queryByTestId("delete-skill-button")).not.toBeInTheDocument();
   });
 
   it("is disabled while the composer is busy", async () => {

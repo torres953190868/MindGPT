@@ -138,6 +138,7 @@ type WorkspaceCanvasShellProps = {
   onToggleNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onMoveNode: (nodeId: string, position: NodePosition) => void;
+  onStopStreaming?: () => void;
   dataDraftWorkspace?: boolean;
   disableNodeCreationActions?: boolean;
   initialWorkspaceSidebarCollapsed?: boolean;
@@ -149,7 +150,9 @@ type WorkspaceCanvasShellProps = {
   } | null;
   nodeDetailOptions?: NodeDetailOptions;
   projectNotesConfig?: ProjectNotesConfig;
+  topBanner?: ReactNode;
   canvasIntro?: ReactNode;
+  canvasFooter?: ReactNode;
   mobileNavigationMode?: "tabs" | "drawers";
 };
 
@@ -334,6 +337,7 @@ export function WorkspaceCanvasShell({
   onToggleNode,
   onDeleteNode,
   onMoveNode,
+  onStopStreaming,
   dataDraftWorkspace = false,
   disableNodeCreationActions = false,
   initialWorkspaceSidebarCollapsed = false,
@@ -342,7 +346,9 @@ export function WorkspaceCanvasShell({
   syncFailure = null,
   nodeDetailOptions,
   projectNotesConfig,
+  topBanner,
   canvasIntro,
+  canvasFooter,
   mobileNavigationMode = "tabs",
 }: WorkspaceCanvasShellProps) {
   const { copy } = useLanguage();
@@ -365,6 +371,7 @@ export function WorkspaceCanvasShell({
   const [mobileDrawerView, setMobileDrawerView] =
     useState<MobileDrawerView>("none");
   const [conversationFocusRequest, setConversationFocusRequest] = useState(0);
+  const [sidebarSearchFocusRequest, setSidebarSearchFocusRequest] = useState(0);
   const [isWorkspaceSidebarCollapsed, setIsWorkspaceSidebarCollapsed] = useState(
     initialWorkspaceSidebarCollapsed,
   );
@@ -447,10 +454,11 @@ export function WorkspaceCanvasShell({
     transform: `translate3d(0, calc(${canvasIntroPanOffsetY}px + var(--home-demo-hero-offset-y, 0px)), 0)`,
     opacity: "var(--home-demo-hero-opacity, 1)",
   } as CSSProperties;
+  const desktopGridHeightClass = topBanner ? "lg:min-h-0 lg:flex-1" : "lg:h-full lg:flex-1";
   const workspaceGridClassName = usesHomeDrawerLayout
-    ? "branchmind-workspace-grid branchmind-home-workspace-grid relative grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden bg-transparent lg:h-full lg:flex-1 lg:grid-cols-[var(--workspace-grid-columns)] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-0"
+    ? `branchmind-workspace-grid branchmind-home-workspace-grid relative grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden bg-transparent ${desktopGridHeightClass} lg:grid-cols-[var(--workspace-grid-columns)] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-0`
     : [
-        "branchmind-workspace-grid relative grid min-h-0 min-w-0 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-3 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl md:gap-4 lg:h-full lg:flex-1 lg:grid-cols-[var(--workspace-grid-columns)] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-0 lg:rounded-none lg:border-0 lg:shadow-none",
+        `branchmind-workspace-grid relative grid min-h-0 min-w-0 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-3 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl md:gap-4 ${desktopGridHeightClass} lg:grid-cols-[var(--workspace-grid-columns)] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-0 lg:rounded-none lg:border-0 lg:shadow-none`,
         dataDraftWorkspace ? "" : "flex-1",
       ].join(" ");
   const mobileTabsClassName = hasProjectNotes
@@ -621,6 +629,7 @@ export function WorkspaceCanvasShell({
   }, [handleExpandWorkspaceSidebar, usesMobileDrawers]);
 
   const handleCloseWorkspaceSidebar = useCallback(() => {
+    setSidebarSearchFocusRequest(0);
     if (usesMobileDrawers && isMobileWorkspaceViewport()) {
       setMobileDrawerView("none");
       return;
@@ -782,6 +791,7 @@ export function WorkspaceCanvasShell({
   );
 
   const handleCloseMobileDrawers = useCallback(() => {
+    setSidebarSearchFocusRequest(0);
     setMobileDrawerView("none");
   }, []);
 
@@ -997,6 +1007,36 @@ export function WorkspaceCanvasShell({
   ]);
 
   useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.key.toLowerCase() !== "k"
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      if (isMobileWorkspaceViewport()) {
+        if (usesMobileDrawers) {
+          setMobileDrawerView("outline");
+        } else {
+          setMobileWorkspaceView("outline");
+          if (isWorkspaceSidebarCollapsed) {
+            handleExpandWorkspaceSidebar();
+          }
+        }
+      } else if (isWorkspaceSidebarCollapsed) {
+        handleExpandWorkspaceSidebar();
+      }
+      setSidebarSearchFocusRequest((current) => current + 1);
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleExpandWorkspaceSidebar, isWorkspaceSidebarCollapsed, usesMobileDrawers]);
+
+  useEffect(() => {
     if (!isProjectNotesPanelOpen) return undefined;
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -1044,6 +1084,8 @@ export function WorkspaceCanvasShell({
       <h1 id="workspace-title" className="sr-only">
         {project.title}
       </h1>
+
+      {topBanner}
 
       {aiError && !selectedNode && (
         <p
@@ -1137,6 +1179,7 @@ export function WorkspaceCanvasShell({
               footer={<AuthPanel placement="top" variant="sidebar" className="w-full" />}
               project={project}
               selectedNodeId={selectedNodeId}
+              searchFocusRequest={sidebarSearchFocusRequest}
               onSelectNode={handleSelectNodeFromOutline}
               onCollapse={handleCloseWorkspaceSidebar}
               onOpenNotes={hasProjectNotes ? handleOpenProjectNotesPanel : undefined}
@@ -1215,6 +1258,14 @@ export function WorkspaceCanvasShell({
               canvasLeftInset={isWorkspaceSidebarCollapsed ? 0 : workspaceSidebarWidth}
             />
           </div>
+          {canvasFooter && (
+            <div
+              data-home-canvas-footer
+              className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex justify-center lg:left-[calc(var(--home-canvas-left-inset,0px)+1rem)] lg:right-4"
+            >
+              {canvasFooter}
+            </div>
+          )}
         </section>
         {!isNodeDetailPanelCollapsed && (
           <WorkspaceResizeHandle
@@ -1241,6 +1292,7 @@ export function WorkspaceCanvasShell({
               deleteDescendantCount={selectedNodeDescendantCount}
               isCreating={isSelectedNodeCreating}
               streamingMessageId={streamingMessageId}
+              onStopStreaming={onStopStreaming}
               isNotesOpen={isProjectNotesSidePanelOpen || isProjectNotesMobileViewOpen}
               error={aiError}
               onToggleNotes={handleToggleProjectNotesPanel}

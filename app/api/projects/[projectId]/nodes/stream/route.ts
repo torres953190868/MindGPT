@@ -152,6 +152,8 @@ export async function POST(request: NextRequest, context: NodesStreamRouteContex
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
+          if (request.signal.aborted) return;
+
           for await (const event of streamDeepSeekReply({
             llmTask: "node_generation",
             mode: body.mode,
@@ -169,13 +171,18 @@ export async function POST(request: NextRequest, context: NodesStreamRouteContex
             skill: body.skill,
             treeContext: contextData.treeContext,
             ...(userMemory ? { userMemory } : {}),
+            signal: request.signal,
           })) {
+            if (request.signal.aborted) return;
+
             if (event.type === "delta") {
               controller.enqueue(encodeSse("delta", {
                 contentDelta: event.contentDelta,
               }));
               continue;
             }
+
+            if (request.signal.aborted) return;
 
             const result = await createChildNodeForOwner(
               principal.id,
@@ -186,6 +193,8 @@ export async function POST(request: NextRequest, context: NodesStreamRouteContex
               event.reply,
               body.attachments,
             );
+            if (request.signal.aborted) return;
+
             controller.enqueue(encodeSse("complete", result));
             await recordCanvasTurnMemoryForOwner({
               ownerId: principal.id,
@@ -199,6 +208,8 @@ export async function POST(request: NextRequest, context: NodesStreamRouteContex
             });
           }
         } catch (error) {
+          if (request.signal.aborted) return;
+
           const status = getSafeErrorStatus(error);
           logApiError(error, status, requestId, {
             action: "stream-node",
@@ -211,7 +222,11 @@ export async function POST(request: NextRequest, context: NodesStreamRouteContex
             status,
           }));
         } finally {
-          controller.close();
+          try {
+            controller.close();
+          } catch {
+            // Stream controller may already be closed when client aborts.
+          }
         }
       },
     });

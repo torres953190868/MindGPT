@@ -12,6 +12,15 @@ const createChildNodeForOwnerMock = vi.hoisted(() => vi.fn());
 const getWorkspaceDocumentContextsForOwnerMock = vi.hoisted(() => vi.fn());
 const getWorkspaceCurriculumContextsForOwnerMock = vi.hoisted(() => vi.fn());
 const streamDeepSeekReplyMock = vi.hoisted(() => vi.fn());
+const logApiErrorMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/server/http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/server/http")>();
+  return {
+    ...actual,
+    logApiError: logApiErrorMock,
+  };
+});
 
 vi.mock("@/lib/server/auth", () => ({
   getBranchMindAuthContext: getBranchMindAuthContextMock,
@@ -54,7 +63,10 @@ const routeContext = {
   params: Promise.resolve({ projectId: "project_test" }),
 };
 
-function createStreamRequest(body: Record<string, unknown> = {}) {
+function createStreamRequest(
+  body: Record<string, unknown> = {},
+  signal?: AbortSignal,
+) {
   return new NextRequest(
     "http://localhost/api/projects/project_test/nodes/stream",
     {
@@ -69,6 +81,7 @@ function createStreamRequest(body: Record<string, unknown> = {}) {
         instruction: "继续讲下一个关键知识点。",
         ...body,
       }),
+      ...(signal ? { signal } : {}),
     },
   );
 }
@@ -85,6 +98,7 @@ describe("POST /api/projects/[projectId]/nodes/stream", () => {
     getWorkspaceDocumentContextsForOwnerMock.mockReset();
     getWorkspaceCurriculumContextsForOwnerMock.mockReset();
     streamDeepSeekReplyMock.mockReset();
+    logApiErrorMock.mockReset();
 
     getBranchMindAuthContextMock.mockResolvedValue({
       principal: { id: "user_test", email: null, authMode: "supabase" },
@@ -227,5 +241,61 @@ describe("POST /api/projects/[projectId]/nodes/stream", () => {
     expect(streamDeepSeekReplyMock).toHaveBeenCalledWith(
       expect.objectContaining({ curriculumContexts }),
     );
+  });
+
+  it("stops streaming on aborted request.signal without persisting the child node or logging a 5xx error", async () => {
+    const abortController = new AbortController();
+    streamDeepSeekReplyMock.mockImplementation(async function* (req: {
+      signal?: AbortSignal;
+    }) {
+      yield { type: "delta", contentDelta: "Partial chunk" };
+      abortController.abort();
+      expect(req.signal?.aborted).toBe(true);
+      yield {
+        type: "complete",
+        reply: { title: "Should not persist", summary: "Summary", content: "Content" },
+      };
+    });
+
+    const { POST } = await import(
+      "@/app/api/projects/[projectId]/nodes/stream/route"
+    );
+    const request = createStreamRequest({}, abortController.signal);
+    const response = await POST(request, routeContext);
+    const sseText = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(streamDeepSeekReplyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: request.signal }),
+    );
+    expect(sseText).toContain("Partial chunk");
+    expect(sseText).not.toContain("event: complete");
+    expect(sseText).not.toContain("event: error");
+    expect(createChildNodeForOwnerMock).not.toHaveBeenCalled();
+    expect(logApiErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("suppresses error SSE events and 5xx logging when the stream throws after request.signal aborts", async () => {
+    const abortController = new AbortController();
+    streamDeepSeekReplyMock.mockImplementation(async function* () {
+      yield { type: "delta", contentDelta: "Before abort" };
+      abortController.abort();
+      const abortError = new Error("Client disconnected");
+      abortError.name = "AbortError";
+      throw abortError;
+    });
+
+    const { POST } = await import(
+      "@/app/api/projects/[projectId]/nodes/stream/route"
+    );
+    const response = await POST(createStreamRequest({}, abortController.signal), routeContext);
+    const sseText = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(sseText).toContain("Before abort");
+    expect(sseText).not.toContain("event: error");
+    expect(sseText).not.toContain("event: complete");
+    expect(createChildNodeForOwnerMock).not.toHaveBeenCalled();
+    expect(logApiErrorMock).not.toHaveBeenCalled();
   });
 });

@@ -77,6 +77,7 @@ export type NodeDetailPanelProps = {
   deleteDescendantCount?: number;
   isCreating: boolean;
   streamingMessageId?: string | null;
+  onStopStreaming?: () => void;
   isNotesOpen: boolean;
   error: string | null;
   onToggleNotes: () => void;

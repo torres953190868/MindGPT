@@ -291,6 +291,41 @@ describe("NodeDetailPanel", () => {
       expect(props.onPopulateNode).not.toHaveBeenCalled();
     });
 
+    it("submits on Enter and inserts a newline without submitting on Shift+Enter", async () => {
+      const { user, props } = renderPanel();
+      const input = getInstructionInput();
+
+      await user.type(input, "Line one{Shift>}{Enter}{/Shift}");
+      expect(props.onAppendNodeMessage).not.toHaveBeenCalled();
+      expect(input).toHaveValue("Line one\n");
+
+      await user.type(input, "Line two{Enter}");
+      await waitFor(() =>
+        expect(props.onAppendNodeMessage).toHaveBeenCalledWith(
+          "node-1",
+          "Line one\nLine two",
+          undefined,
+          [],
+          undefined,
+          undefined,
+        ),
+      );
+      await waitFor(() => expect(input).toHaveValue(""));
+    });
+
+    it("ignores Enter while IME composition is active or when input is blank", async () => {
+      const { user, props } = renderPanel();
+      const input = getInstructionInput();
+
+      await user.type(input, "   {Enter}");
+      expect(props.onAppendNodeMessage).not.toHaveBeenCalled();
+
+      await user.clear(input);
+      await user.type(input, "Composing text");
+      fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+      expect(props.onAppendNodeMessage).not.toHaveBeenCalled();
+    });
+
     it("continues down when Continue mode is selected", async () => {
       const { user, props } = renderPanel();
 
@@ -422,6 +457,24 @@ describe("NodeDetailPanel", () => {
         .find((message) => message.dataset.messageId === "node-1-assistant");
       expect(streamingMessage).toHaveAttribute("data-streaming", "true");
       expect(screen.getByTestId("message-streaming-status")).toBeInTheDocument();
+    });
+
+    it("renders an enabled stop button while streaming and invokes onStopStreaming on click", async () => {
+      const onStopStreaming = vi.fn();
+      const { user } = renderPanel({
+        isCreating: true,
+        streamingMessageId: "node-1-assistant",
+        onStopStreaming,
+      });
+
+      const stopButton = screen.getByTestId("stop-streaming-button");
+      expect(stopButton).toBeEnabled();
+      expect(stopButton).toHaveAttribute("aria-label", copy.workspace.stopGenerating);
+      expect(stopButton).toHaveAttribute("title", copy.workspace.stopGenerating);
+      expect(screen.queryByTestId("send-message-button")).not.toBeInTheDocument();
+
+      await user.click(stopButton);
+      expect(onStopStreaming).toHaveBeenCalledTimes(1);
     });
   });
 

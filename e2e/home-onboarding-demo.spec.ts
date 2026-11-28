@@ -1,22 +1,14 @@
-import { expect, type Page, test } from "@playwright/test";
-
-const DEMO_E2E_SKIP_STORAGE_KEY = "branchmind-e2e-skip-home-demo";
+import { expect, test } from "@playwright/test";
 
 // playwright.config.ts skips automatic playback for unrelated tests.
-// These tests exercise the real default homepage experience.
+// These tests exercise the real default homepage and /demo experiences.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-async function openHomeComposerWithPausedClock(page: Page) {
-  await page.addInitScript(
-    (key) => window.localStorage.setItem(key, "1"),
-    DEMO_E2E_SKIP_STORAGE_KEY,
-  );
-  await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("message-instruction-input")).toBeVisible();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
-  await page.getByTestId("message-instruction-input").focus();
-}
+// Pre-compile /demo before parallel `/` tests start so Next.js dev mode does not
+// trigger a mid-test Fast Refresh on shared workspace chunks while checking focus.
+test.beforeAll(async ({ request }) => {
+  await request.get("/demo");
+});
 
 test("home composer never flashes while the first-visit demo starts", async ({ page }) => {
   await page.addInitScript(() => {
@@ -68,7 +60,7 @@ test("home composer never flashes while the first-visit demo starts", async ({ p
   expect(samples.visibleFrames).toBe(0);
 });
 
-test("home demo plays on every visit and yields to the input card when clicked", async ({
+test("home demo dismisses on click, persists across reload, and can be replayed on demand", async ({
   page,
 }) => {
   await page.goto("/");
@@ -76,10 +68,12 @@ test("home demo plays on every visit and yields to the input card when clicked",
   const mindMap = page.getByTestId("mind-map");
   const demoCard = page.getByTestId("home-demo-card");
   const input = page.getByTestId("message-instruction-input");
+  const replayButton = page.getByTestId("replay-home-demo-button");
 
   await expect(demoCard).toBeVisible();
   await expect(mindMap).toHaveAttribute("data-home-demo", "playing");
   await expect(page.getByTestId("home-demo-ghost").first()).toBeVisible();
+  await expect(replayButton).toHaveCount(0);
 
   await demoCard.click();
 
@@ -87,16 +81,32 @@ test("home demo plays on every visit and yields to the input card when clicked",
   await expect(demoCard).toHaveCount(0);
   await expect(page.getByTestId("home-demo-ghost")).toHaveCount(0);
   await expect(mindMap).not.toHaveAttribute("data-home-demo", /.*/);
+  await expect(replayButton).toBeVisible();
 
   await input.pressSequentially("hello");
   await expect(input).toHaveValue("hello");
 
+  // Dismissal persists across reloads so returning visitors land directly on the composer.
   await page.reload();
-  await expect(demoCard).toBeVisible();
+  await expect(input).toBeVisible();
+  await expect(demoCard).toHaveCount(0);
+  await expect(mindMap).not.toHaveAttribute("data-home-demo", /.*/);
+  await expect(replayButton).toBeVisible();
+
+  // Users can replay the demo on demand and dismiss it again.
+  await replayButton.click();
   await expect(mindMap).toHaveAttribute("data-home-demo", "playing");
+  await expect(demoCard).toBeVisible();
+  await expect(replayButton).toHaveCount(0);
+
+  await demoCard.click();
+  await expect(input).toBeFocused();
+  await expect(demoCard).toHaveCount(0);
+  await expect(mindMap).not.toHaveAttribute("data-home-demo", /.*/);
+  await expect(replayButton).toBeVisible();
 });
 
-test("focusing the home composer with the keyboard stops the demo", async ({ page }) => {
+test("focusing the home composer stops the demo and persists dismissal", async ({ page }) => {
   await page.goto("/");
 
   const demoCard = page.getByTestId("home-demo-card");
@@ -111,58 +121,39 @@ test("focusing the home composer with the keyboard stops the demo", async ({ pag
     "data-home-demo",
     /.*/,
   );
+
+  await page.reload();
+  await expect(input).toBeVisible();
+  await expect(demoCard).toHaveCount(0);
 });
 
-test("home demo replays after 10 idle seconds and user activity resets the countdown", async ({ page }) => {
-  await openHomeComposerWithPausedClock(page);
+test("idle wait after dismissal does not hijack focus or auto-replay the demo", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/");
 
   const demoCard = page.getByTestId("home-demo-card");
   const input = page.getByTestId("message-instruction-input");
 
-  await page.clock.runFor(9_000);
-  await expect(demoCard).toHaveCount(0);
-  await input.press("ArrowLeft");
-  await page.clock.runFor(9_000);
-  await expect(demoCard).toHaveCount(0);
-  await page.clock.runFor(1_050);
-  await expect(page.getByTestId("mind-map")).toHaveAttribute("data-home-demo", "playing");
-  await page.clock.runFor(100);
   await expect(demoCard).toBeVisible();
-
-  // Replaying must release focus so keyboard users can stop it again.
-  await input.focus();
-  await expect(page.getByTestId("mind-map")).toHaveAttribute("data-home-demo", "closing");
+  await demoCard.click();
   await page.clock.runFor(2_000);
   await expect(demoCard).toHaveCount(0);
   await expect(input).toBeFocused();
 
-  await page.clock.runFor(10_050);
-  await expect(page.getByTestId("mind-map")).toHaveAttribute("data-home-demo", "playing");
-  await page.clock.runFor(100);
-  await expect(demoCard).toBeVisible();
+  await page.clock.runFor(15_000);
+  await expect(demoCard).toHaveCount(0);
+  await expect(page.getByTestId("mind-map")).not.toHaveAttribute(
+    "data-home-demo",
+    /.*/,
+  );
+  await expect(input).toBeFocused();
 });
 
-test("home demo preserves a draft and replays only after the input is cleared", async ({ page }) => {
-  await openHomeComposerWithPausedClock(page);
-
-  const demoCard = page.getByTestId("home-demo-card");
-  const input = page.getByTestId("message-instruction-input");
-  await page.clock.runFor(9_000);
-  await input.fill("Keep my research question");
-  await page.clock.runFor(12_000);
-  await expect(demoCard).toHaveCount(0);
-  await expect(input).toHaveValue("Keep my research question");
-
-  await input.fill("");
-  await page.clock.runFor(9_000);
-  await expect(demoCard).toHaveCount(0);
-  await page.clock.runFor(1_050);
-  await expect(page.getByTestId("mind-map")).toHaveAttribute("data-home-demo", "playing");
-  await page.clock.runFor(100);
-  await expect(demoCard).toBeVisible();
-});
-
-test("home demo is skipped when the user prefers reduced motion", async ({ page }) => {
+test("home demo is skipped and replay button is hidden when the user prefers reduced motion", async ({
+  page,
+}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
   await page.goto("/");
@@ -178,4 +169,66 @@ test("home demo is skipped when the user prefers reduced motion", async ({ page 
     /.*/,
   );
   await expect(page.getByTestId("home-demo-card")).toHaveCount(0);
+  await expect(page.getByTestId("replay-home-demo-button")).toHaveCount(0);
+  await expect(page.getByTestId("home-explore-demo-link")).toBeVisible();
+});
+
+test("interactive read-only sample canvas is reachable from home and supports local exploration", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const exploreLink = page.getByTestId("home-explore-demo-link");
+  await expect(exploreLink).toBeVisible();
+  await exploreLink.click();
+
+  await expect(page).toHaveURL(/\/demo$/);
+  await expect(page.getByTestId("demo-workspace-banner")).toBeVisible();
+  await expect(page.getByTestId("branch-node-card")).toHaveCount(7);
+
+  // Multi-turn badge displays on the √d_k branch node
+  const sqrtCard = page.locator(
+    "[data-testid='branch-node-card'][data-node-id='sample-node-sqrt-dk']",
+  );
+  await expect(sqrtCard.getByTestId("branch-node-turn-count")).toBeVisible();
+
+  // Select the √d_k branch node via outline (works on both desktop and mobile drawers)
+  const expandSidebarButton = page.getByTestId("expand-workspace-sidebar-button");
+  if (await expandSidebarButton.isVisible()) {
+    await expandSidebarButton.click();
+  }
+  await page
+    .locator(
+      "[data-testid='conversation-outline-item'][data-node-id='sample-node-sqrt-dk']",
+    )
+    .click();
+  await expect(page.getByTestId("node-detail-panel")).toBeVisible();
+  await expect(page.getByTestId("node-detail-panel")).toContainText("LayerNorm");
+
+  async function closeMobileDrawerIfOpen() {
+    const mobileBackdrop = page.getByTestId("mobile-drawer-backdrop");
+    if (await mobileBackdrop.isVisible()) {
+      await page.getByTestId("collapse-node-detail-panel-button").click();
+      await expect(mobileBackdrop).toHaveCount(0);
+    }
+  }
+
+  // Close mobile chat drawer before interacting with canvas cards on mobile viewports
+  await closeMobileDrawerIfOpen();
+
+  // Folding the root node hides its descendants locally and expanding restores them
+  const rootCard = page.locator(
+    "[data-testid='branch-node-card'][data-node-id='sample-node-root']",
+  );
+  await rootCard.getByTestId("toggle-children-button").click();
+  await expect(page.getByTestId("branch-node-card")).toHaveCount(1);
+  await closeMobileDrawerIfOpen();
+  await rootCard.getByTestId("toggle-children-button").click();
+  await expect(page.getByTestId("branch-node-card")).toHaveCount(7);
+  await closeMobileDrawerIfOpen();
+
+  // Attempting a mutation shows read-only notice without mutating the tree
+  await rootCard.getByTestId("branch-right-button").click();
+  await expect(page.getByTestId("demo-readonly-notice")).toBeVisible();
+  await expect(page.getByTestId("branch-node-card")).toHaveCount(7);
 });

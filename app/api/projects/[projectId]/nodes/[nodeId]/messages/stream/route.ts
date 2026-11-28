@@ -151,6 +151,8 @@ export async function POST(
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
+          if (request.signal.aborted) return;
+
           for await (const event of streamDeepSeekReply({
             llmTask: "node_generation",
             mode: contextData.mode,
@@ -168,7 +170,10 @@ export async function POST(
             skill: body.skill,
             treeContext: contextData.treeContext,
             ...(userMemory ? { userMemory } : {}),
+            signal: request.signal,
           })) {
+            if (request.signal.aborted) return;
+
             if (event.type === "delta") {
               controller.enqueue(
                 encodeSse("delta", {
@@ -177,6 +182,8 @@ export async function POST(
               );
               continue;
             }
+
+            if (request.signal.aborted) return;
 
             const result = await appendNodeMessageForOwner(
               principal.id,
@@ -189,6 +196,8 @@ export async function POST(
                 expectedNodeUpdatedAt: body.expectedNodeUpdatedAt,
               },
             );
+            if (request.signal.aborted) return;
+
             controller.enqueue(encodeSse("complete", result));
             await recordCanvasTurnMemoryForOwner({
               ownerId: principal.id,
@@ -202,6 +211,8 @@ export async function POST(
             });
           }
         } catch (error) {
+          if (request.signal.aborted) return;
+
           const status = getSafeErrorStatus(error);
           logApiError(error, status, requestId, {
             action: "append-node-message",
@@ -217,7 +228,11 @@ export async function POST(
             }),
           );
         } finally {
-          controller.close();
+          try {
+            controller.close();
+          } catch {
+            // Stream controller may already be closed when client aborts.
+          }
         }
       },
     });

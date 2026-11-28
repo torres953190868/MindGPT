@@ -307,5 +307,20 @@ describe("BranchNodeCard", () => {
       expect(screen.getByPlaceholderText("Ask anything")).toBeDisabled();
       expect(screen.getByRole("button", { name: copy.workspace.send })).toBeDisabled();
     });
+
+    it("renders an enabled stop button while busy when onStop is provided", async () => {
+      const onStop = vi.fn();
+      const { user } = renderCard({
+        inlineComposer: createComposer({ isBusy: true, onStop }),
+      });
+
+      const stopButton = screen.getByTestId("stop-streaming-button");
+      expect(stopButton).toBeEnabled();
+      expect(stopButton).toHaveAttribute("aria-label", copy.workspace.stopGenerating);
+      expect(screen.queryByTestId("send-message-button")).not.toBeInTheDocument();
+
+      await user.click(stopButton);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
   });
 });

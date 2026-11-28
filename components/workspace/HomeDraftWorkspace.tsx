@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Compass, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AuthPromptDialog } from "@/components/auth/AuthPromptDialog";
 import { useLanguage } from "@/components/language/LanguageProvider";
@@ -74,14 +76,13 @@ const HOME_DEMO_E2E_SKIP_STORAGE_KEY = "branchmind-e2e-skip-home-demo";
 function shouldShowHomeOnboardingDemo() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
   try {
-    window.localStorage.removeItem(HOME_DEMO_DISMISSED_STORAGE_KEY);
-    return window.localStorage.getItem(HOME_DEMO_E2E_SKIP_STORAGE_KEY) !== "1";
+    if (window.localStorage.getItem(HOME_DEMO_E2E_SKIP_STORAGE_KEY) === "1") return false;
+    if (window.localStorage.getItem(HOME_DEMO_DISMISSED_STORAGE_KEY) === "1") return false;
+    return true;
   } catch {
     return true;
   }
 }
-
-function noopDismissHomeOnboardingDemo() {}
 
 export function HomeDraftWorkspace() {
   const { copy } = useLanguage();
@@ -92,6 +93,9 @@ export function HomeDraftWorkspace() {
   const [taglinePhase, setTaglinePhase] = useState<HomeTaglinePhase>("idle");
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
   const [showOnboardingDemo, setShowOnboardingDemo] = useState<boolean | null>(null);
+  const [homeDemoPhase, setHomeDemoPhase] = useState<"off" | "playing" | "closing">("off");
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [replayDemoRequest, setReplayDemoRequest] = useState(0);
   const pendingSubmitRef = useRef<(() => void) | null>(null);
   const sessionStatus = useAuthStore((state) => state.sessionStatus);
   const ensureSessionLoaded = useAuthStore((state) => state.ensureSessionLoaded);
@@ -110,12 +114,35 @@ export function HomeDraftWorkspace() {
 
   // Keep the server-rendered composer hidden until the client knows whether to play the demo.
   useLayoutEffect(() => {
-    setShowOnboardingDemo(shouldShowHomeOnboardingDemo());
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setPrefersReducedMotion(reducedMotion);
+    const canAutoPlay =
+      !reducedMotion &&
+      useAuthStore.getState().sessionStatus !== "authenticated" &&
+      shouldShowHomeOnboardingDemo();
+    setShowOnboardingDemo(canAutoPlay);
+    if (canAutoPlay) {
+      setHomeDemoPhase("playing");
+    }
+  }, []);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleChange = () => setPrefersReducedMotion(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
   }, []);
 
   useEffect(() => {
     void ensureSessionLoaded();
   }, [ensureSessionLoaded]);
+
+  useEffect(() => {
+    if (sessionStatus === "authenticated" && showOnboardingDemo === true) {
+      setShowOnboardingDemo(false);
+    }
+  }, [sessionStatus, showOnboardingDemo]);
 
   useEffect(() => {
     if (copy.home.taglines.length < 2) return undefined;
@@ -190,6 +217,25 @@ export function HomeDraftWorkspace() {
     if (resumeSubmit) window.setTimeout(resumeSubmit, 0);
   }, []);
 
+  const handleDismissHomeOnboardingDemo = useCallback(() => {
+    setShowOnboardingDemo(false);
+    try {
+      window.localStorage.setItem(HOME_DEMO_DISMISSED_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage failures in restricted browsing contexts.
+    }
+  }, []);
+
+  const handleReplayHomeDemo = useCallback(() => {
+    if (prefersReducedMotion || creatingProject) return;
+    setReplayDemoRequest((current) => current + 1);
+  }, [creatingProject, prefersReducedMotion]);
+
+  const effectiveAutoPlay =
+    showOnboardingDemo === true && sessionStatus !== "authenticated";
+  const canShowReplayButton =
+    showOnboardingDemo !== null && homeDemoPhase === "off" && !prefersReducedMotion;
+
   const autoPrepareHomePdfAttachments =
     sessionStatus === "authenticated" || sessionStatus === "local";
   const visibleAiError =
@@ -248,6 +294,33 @@ export function HomeDraftWorkspace() {
             </p>
           </div>
         }
+        canvasFooter={
+          <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-neutral-200/85 bg-white/88 px-2 py-1.5 shadow-sm backdrop-blur">
+            <Link
+              href="/demo"
+              data-testid="home-explore-demo-link"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold text-brand-700 transition hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-200"
+            >
+              <Compass size={14} aria-hidden="true" />
+              <span>{copy.home.exploreSampleCanvas}</span>
+            </Link>
+            {canShowReplayButton && (
+              <>
+                <span aria-hidden="true" className="h-3.5 w-px bg-neutral-200" />
+                <button
+                  type="button"
+                  onClick={handleReplayHomeDemo}
+                  disabled={creatingProject}
+                  data-testid="replay-home-demo-button"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-900 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>{copy.home.replayDemo}</span>
+                </button>
+              </>
+            )}
+          </div>
+        }
         inlineNodeComposer={{
           nodeId: DRAFT_ROOT_NODE_ID,
           isBusy: creatingProject,
@@ -260,9 +333,16 @@ export function HomeDraftWorkspace() {
           variant: "home",
           suggestions: promptSuggestions,
           suggestionsAnimationPhase: taglinePhase,
-          onboardingDemo: showOnboardingDemo === null
-            ? undefined
-            : { autoPlay: showOnboardingDemo, onDismiss: noopDismissHomeOnboardingDemo },
+          onboardingDemo:
+            showOnboardingDemo === null
+              ? undefined
+              : {
+                  autoPlay: effectiveAutoPlay,
+                  allowIdleReplay: false,
+                  replayRequest: replayDemoRequest,
+                  onDismiss: handleDismissHomeOnboardingDemo,
+                  onPhaseChange: setHomeDemoPhase,
+                },
         }}
         nodeDetailOptions={{
           initialSubmit: true,

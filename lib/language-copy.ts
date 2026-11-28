@@ -52,6 +52,18 @@ const zhCopy = {
     whatsNew: "最新功能",
     whatsNewItems: [
       {
+        version: "v0.4.0",
+        date: "2026 年 11 月",
+        title: "三模式追问与跨画布记忆",
+        description: "支持节点内追问、向下继续和向右分支三种回复模式，新增树形上下文理解、跨画布学习记忆与分支生长动效。",
+      },
+      {
+        version: "v0.3.0",
+        date: "2026 年 10 月",
+        title: "项目笔记与界面焕新",
+        description: "项目笔记支持记录回复来源路径、侧栏搜索与 PDF 导出，焕新暖石灰岩皮肤，并升级模型选择与首页引导演示。",
+      },
+      {
         version: "v0.2.0",
         date: "2026 年 5 月",
         title: "账号与账单",
@@ -226,6 +238,7 @@ const zhCopy = {
     skillImportError: "无法导入该技能文件夹。",
     skillInvalidFile: "所选文件夹需要包含根 SKILL.md 文件。",
     skillDefault: "内置",
+    skillDelete: "删除技能",
     skillRemove: "移除技能",
     unknownType: "未知类型",
     uploading: "上传中",
@@ -234,8 +247,10 @@ const zhCopy = {
   home: {
     composerPlaceholder: "输入一个研究问题，BranchMind 会把理解路径拆成可探索的分支...",
     draftNodeSummary: "输入一个研究问题，创建你的分支学习画布。",
+    exploreSampleCanvas: "体验示例画布",
     newNode: "新节点",
     newWorkspace: "新工作区",
+    replayDemo: "重看演示",
     start: "开始",
     suggestions: [
       ["拆解论文论点", "规划学习路线", "拆分复杂概念"],
@@ -283,6 +298,16 @@ const zhCopy = {
         },
       ],
     },
+  },
+  demo: {
+    backHome: "返回首页",
+    badge: "互动示例",
+    bannerDescription: "只读示例画布 — 点击节点查看脉络、折叠分支或浏览笔记。",
+    composerPlaceholder: "示例画布为只读模式，发送后可创建你的专属工作区…",
+    dismissNotice: "关闭提示",
+    readOnlyActionNotice:
+      "当前是只读示例画布，无法保存修改或调用 AI。前往首页即可创建你的专属工作区。",
+    startOwnWorkspace: "创建我的工作区",
   },
   help: {
     ctaSignIn: "登录账号",
@@ -394,6 +419,8 @@ const zhCopy = {
     noProjects: "还没有项目",
     noProjectsBody: "用“新建项目”创建一个项目，或导入 BranchMind JSON 导出文件。",
     noProjectsImported: "没有导入新项目。所选项目已存在。",
+    noStarredProjects: "还没有收藏的项目",
+    noStarredProjectsBody: "点击任意项目旁的星标即可收藏，方便随时快速找到。",
     nodeCount: (count: number) => `${count} 个节点`,
     openMostRecent: "打开最近项目",
     openMostRecentProject: (title: string) => `打开最近项目：${title}`,
@@ -407,6 +434,7 @@ const zhCopy = {
     saveProjectName: (title: string) => `保存项目名称：${title}`,
     searchProjects: "搜索项目",
     sharedWithMe: "与我共享",
+    showAllProjects: "查看全部项目",
     showing: (visible: number, total: number) => `显示 ${visible} / ${total} 个项目`,
     star: (title: string) => `收藏 ${title}`,
     starred: "已收藏",
@@ -771,6 +799,7 @@ const zhCopy = {
     searchProjectNodes: "搜索项目节点",
     selectedTextCount: "1 个已选文本片段",
     send: "发送",
+    stopGenerating: "停止生成",
     streamingAnswer: "正在为这个节点生成答案。",
     syncFailed: (error?: string) => `同步失败。${error ?? "你的项目已保存在此浏览器中。"}`,
     toggleChildren: (title: string) => `切换 ${title} 的子节点`,
@@ -840,6 +869,18 @@ export const LANGUAGE_COPY = {
       userSignIn: "User sign-in",
       whatsNew: "What's New",
       whatsNewItems: [
+        {
+          version: "v0.4.0",
+          date: "November 2026",
+          title: "3-Way Composer Modes & Learning Memory",
+          description: "Reply inline within a node, continue down, or branch right. Added tree-aware context, cross-canvas learning memory, and branch growth animations.",
+        },
+        {
+          version: "v0.3.0",
+          date: "October 2026",
+          title: "Project Notes & Theme Refresh",
+          description: "Track reply source paths in project notes, search notes from the sidebar, export notes to PDF, and enjoy the refreshed Warm Limestone theme and model controls.",
+        },
         {
           version: "v0.2.0",
           date: "May 2026",
@@ -1015,6 +1056,7 @@ export const LANGUAGE_COPY = {
       skillImportError: "Could not import that skill folder.",
       skillInvalidFile: "The selected folder must contain a root SKILL.md file.",
       skillDefault: "Built-in",
+      skillDelete: "Delete skill",
       skillRemove: "Remove skill",
       unknownType: "Unknown type",
       uploading: "Uploading",
@@ -1023,8 +1065,10 @@ export const LANGUAGE_COPY = {
     home: {
       composerPlaceholder: "Start with a research question and BranchMind will split the path into explorable branches…",
       draftNodeSummary: "Enter a research question to create your branching canvas.",
+      exploreSampleCanvas: "Explore sample canvas",
       newNode: "New node",
       newWorkspace: "New project",
+      replayDemo: "Replay demo",
       start: "Start",
       suggestions: [
         ["break down a paper", "plan a study path", "split a complex concept"],
@@ -1072,6 +1116,18 @@ export const LANGUAGE_COPY = {
           },
         ],
       },
+    },
+    demo: {
+      backHome: "Back to home",
+      badge: "Interactive demo",
+      bannerDescription:
+        "Read-only sample canvas — click nodes to inspect threads, fold branches, or browse notes.",
+      composerPlaceholder:
+        "Read-only sample canvas — send to start your own workspace…",
+      dismissNotice: "Dismiss notice",
+      readOnlyActionNotice:
+        "This sample canvas is read-only — edits and AI replies aren't saved here. Start your own workspace on the home page to build freely.",
+      startOwnWorkspace: "Start your workspace",
     },
     help: {
       ctaSignIn: "Sign in",
@@ -1183,6 +1239,8 @@ export const LANGUAGE_COPY = {
       noProjects: "No projects yet.",
       noProjectsBody: "Select New Project to create one, or import a BranchMind JSON export.",
       noProjectsImported: "No new projects were imported — they already exist in your library.",
+      noStarredProjects: "No starred projects yet",
+      noStarredProjectsBody: "Click the star next to any project to keep it here for quick access.",
       nodeCount: (count: number) => `${count} ${count === 1 ? "node" : "nodes"}`,
       openMostRecent: "Open most recent project",
       openMostRecentProject: (title: string) => `Open most recent project, ${title}`,
@@ -1196,6 +1254,7 @@ export const LANGUAGE_COPY = {
       saveProjectName: (title: string) => `Save project name for ${title}`,
       searchProjects: "Search projects",
       sharedWithMe: "Shared with me",
+      showAllProjects: "Show all projects",
       showing: (visible: number, total: number) => `Showing ${visible} of ${total} projects`,
       star: (title: string) => `Star ${title}`,
       starred: "Starred",
@@ -1561,6 +1620,7 @@ export const LANGUAGE_COPY = {
       searchProjectNodes: "Search project nodes",
       selectedTextCount: "1 text snippet selected",
       send: "Send",
+      stopGenerating: "Stop generating",
       streamingAnswer: "Streaming answer for this node.",
       syncFailed: (error?: string) => `Sync failed. ${error ?? "Your project is saved in this browser."}`,
       toggleChildren: (title: string) => `Toggle children for ${title}`,

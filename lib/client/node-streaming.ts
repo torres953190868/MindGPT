@@ -461,37 +461,64 @@ function parseNodeStreamingEvent({ event, data }: SseEvent): NodeStreamingEvent 
   return null;
 }
 
+function createAbortError() {
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
 export async function readNodeStreamingEvents(
   response: Response,
   onEvent: (event: NodeStreamingEvent) => void,
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) throw createAbortError();
   await assertStreamingResponse(response);
+  if (signal?.aborted) throw createAbortError();
   if (!response.body) throw new Error("Server did not return a streaming response.");
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+  signal?.addEventListener("abort", onAbort, { once: true });
 
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const block = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const event = parseSseEvent(block);
-      const parsed = event ? parseNodeStreamingEvent(event) : null;
-      if (parsed) onEvent(parsed);
-      boundary = buffer.indexOf("\n\n");
+  try {
+    while (true) {
+      if (signal?.aborted) throw createAbortError();
+      const { value, done } = await reader.read();
+      if (signal?.aborted) throw createAbortError();
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const event = parseSseEvent(block);
+        const parsed = event ? parseNodeStreamingEvent(event) : null;
+        if (parsed) onEvent(parsed);
+        if (signal?.aborted) throw createAbortError();
+        boundary = buffer.indexOf("\n\n");
+      }
+
+      if (done) break;
     }
 
-    if (done) break;
+    if (signal?.aborted) throw createAbortError();
+    const trailingEvent = parseSseEvent(buffer);
+    const parsedTrailingEvent = trailingEvent ? parseNodeStreamingEvent(trailingEvent) : null;
+    if (parsedTrailingEvent) onEvent(parsedTrailingEvent);
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // Reader lock may already be released after cancellation.
+    }
   }
-
-  const trailingEvent = parseSseEvent(buffer);
-  const parsedTrailingEvent = trailingEvent ? parseNodeStreamingEvent(trailingEvent) : null;
-  if (parsedTrailingEvent) onEvent(parsedTrailingEvent);
 }
 
 function scheduleFrame(callback: () => void) {

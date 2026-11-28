@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -74,6 +75,22 @@ export function PdfToolsSidebar({
   const canAskPdf = selectedDocument?.status === "indexed";
   const askDisabled =
     !selectedDocument || !canAskPdf || askLoading || !askQuestion.trim();
+
+  function handleAskQuestionKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
+      return;
+    }
+
+    event.preventDefault();
+    if (askDisabled) return;
+    const form = event.currentTarget.form;
+    if (!form) return;
+    if (typeof form.requestSubmit === "function") {
+      form.requestSubmit();
+    } else {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+  }
 
   const toggleTocRoot = useCallback((sectionId: string) => {
     setExpandedTocRootIds((current) => {
@@ -288,9 +305,11 @@ export function PdfToolsSidebar({
           <textarea
             value={askQuestion}
             onChange={(event) => onAskQuestionChange(event.target.value)}
+            onKeyDown={handleAskQuestionKeyDown}
             disabled={!selectedDocument || !canAskPdf || askLoading}
             data-testid="ask-pdf-input"
             placeholder={copy.reader.askAnything}
+            enterKeyHint="send"
             rows={3}
             className="min-h-20 w-full resize-none rounded-md border border-neutral-200 bg-white p-3 text-xs font-bold leading-5 text-neutral-800 outline-none placeholder:text-neutral-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-200 disabled:cursor-not-allowed disabled:opacity-60"
           />

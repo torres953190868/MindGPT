@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { GitBranch, Loader2, MessageSquare, Send, Sparkles, Sprout, Ribbon } from "lucide-react";
+import { GitBranch, Loader2, MessageSquare, Send, Sparkles, Sprout, Square, Ribbon } from "lucide-react";
 import {
   ActiveSkillChip,
   AttachmentMenuButton,
@@ -36,9 +36,16 @@ export type InlineNodeComposerData = {
   variant?: "default" | "home";
   suggestions?: string[];
   suggestionsAnimationPhase?: "idle" | "leaving" | "entering";
-  /** Home only: play on the first visit, then replay when the empty composer is idle. */
-  onboardingDemo?: { autoPlay: boolean; onDismiss: () => void };
+  /** Home only: play on the first visit, optionally replay on demand or when idle. */
+  onboardingDemo?: {
+    autoPlay: boolean;
+    onDismiss: () => void;
+    allowIdleReplay?: boolean;
+    replayRequest?: number;
+    onPhaseChange?: (phase: "off" | "playing" | "closing") => void;
+  };
   autoPreparePdfAttachments?: boolean;
+  onStop?: () => void;
   onBeforeSubmit?: (resumeSubmit: () => void) => boolean | Promise<boolean>;
   onSubmit: (
     instruction: string,
@@ -658,19 +665,38 @@ function InlineNodeComposer({ composer }: { composer: InlineNodeComposerData }) 
           <ModelSelectorButton controls={composerControls} placement="below" />
         </div>
         <div className="absolute bottom-3 right-3">
-          <button
-            type="submit"
-            disabled={isComposerBusy || isSubmitPending || !input.trim()}
-            aria-label={copy.workspace.send}
-            data-testid="send-message-button"
-            className="branchmind-primary-action inline-flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 p-0 text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-200 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {composerControls.isPreparingAttachments || composer.isBusy || isCheckingSubmit || isSubmitPending ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Send size={14} />
-            )}
-          </button>
+          {composer.isBusy &&
+          composer.onStop &&
+          !composerControls.isPreparingAttachments &&
+          !isCheckingSubmit ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                composer.onStop?.();
+              }}
+              aria-label={copy.workspace.stopGenerating}
+              title={copy.workspace.stopGenerating}
+              data-testid="stop-streaming-button"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-neutral-900 p-0 text-white shadow-sm transition hover:bg-neutral-700 focus:outline-none focus:ring-4 focus:ring-brand-200"
+            >
+              <Square size={12} className="fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={isComposerBusy || isSubmitPending || !input.trim()}
+              aria-label={copy.workspace.send}
+              data-testid="send-message-button"
+              className="branchmind-primary-action inline-flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 p-0 text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-200 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {composerControls.isPreparingAttachments || composer.isBusy || isCheckingSubmit || isSubmitPending ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Send size={14} />
+              )}
+            </button>
+          )}
         </div>
       </div>
       {displayError && (

@@ -1178,4 +1178,53 @@ describe("streamDeepSeekReply", () => {
     expect(streamedContent).toContain("Mock mode is enabled");
     expect(complete?.reply.content).toBe(streamedContent);
   });
+
+  it("stops upstream streaming immediately without retrying when external signal aborts", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("DEEPSEEK_MODEL", "test-model");
+    vi.stubEnv("DEEPSEEK_ALLOWED_MODELS", "test-model");
+
+    const externalAbort = new AbortController();
+    const fetchMock = vi.fn((_url: unknown, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const error = new Error("Aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+        externalAbort.abort();
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: DeepSeekStreamingEvent[] = [];
+    for await (const event of streamDeepSeekReply({
+      instruction: "Abort immediately",
+      signal: externalAbort.signal,
+    })) {
+      events.push(event);
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([]);
+  });
+
+  it("stops mock streaming cleanly without emitting complete when external signal aborts", async () => {
+    vi.stubEnv("AI_MOCK_MODE", "true");
+    vi.stubEnv("DEEPSEEK_MOCK_STREAM_DELAY_MS", "5");
+
+    const externalAbort = new AbortController();
+    const events: DeepSeekStreamingEvent[] = [];
+
+    for await (const event of streamDeepSeekReply({
+      instruction: "Abort mock stream",
+      signal: externalAbort.signal,
+    })) {
+      events.push(event);
+      externalAbort.abort();
+    }
+
+    expect(events.length).toBe(1);
+    expect(events[0]?.type).toBe("delta");
+  });
 });

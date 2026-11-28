@@ -36,7 +36,7 @@ export function useChatComposerControls({
   maxAttachments?: number;
   autoPreparePdfAttachments?: boolean;
 }) {
-  const { copy } = useLanguage();
+  const { copy, language } = useLanguage();
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
   const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
   const [isKnowledgeMenuOpen, setIsKnowledgeMenuOpen] = useState(false);
@@ -104,8 +104,8 @@ export function useChatComposerControls({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setAvailableSkills(readAvailableChatSkills());
-  }, []);
+    setAvailableSkills(readAvailableChatSkills(language));
+  }, [language]);
 
   useEffect(() => {
     if (!isModelMenuOpen) return undefined;
@@ -276,7 +276,7 @@ export function useChatComposerControls({
       }
 
       addStoredChatSkill(result.skill);
-      setAvailableSkills(readAvailableChatSkills());
+      setAvailableSkills(readAvailableChatSkills(language));
       setActiveSkillId(result.skill.id);
       setIsSkillMenuOpen(false);
     } catch {
@@ -303,7 +303,7 @@ export function useChatComposerControls({
   function removeImportedSkill(skillId: string) {
     if (isDefaultChatSkill(skillId)) return;
     removeStoredChatSkill(skillId);
-    setAvailableSkills(readAvailableChatSkills());
+    setAvailableSkills(readAvailableChatSkills(language));
     if (activeSkillId === skillId) {
       setActiveSkillId(null);
     }

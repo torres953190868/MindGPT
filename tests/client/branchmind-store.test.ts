@@ -2150,3 +2150,292 @@ describe("useBranchMindStore with unavailable browser storage", () => {
     expect(() => writePendingNodePositionSyncRecords([])).not.toThrow();
   });
 });
+
+describe("useBranchMindStore stopStreaming", () => {
+  let localStorage: MemoryStorage;
+  let cancelAnimationFrameMock: ReturnType<typeof vi.fn>;
+  let queuedFrames: Map<number, FrameRequestCallback>;
+
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage = new MemoryStorage();
+    queuedFrames = new Map();
+    let nextFrameId = 1;
+    cancelAnimationFrameMock = vi.fn((handle: number) => {
+      queuedFrames.delete(handle);
+    });
+    vi.stubGlobal("window", {
+      localStorage,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => {
+        const id = nextFrameId++;
+        queuedFrames.set(id, callback);
+        return id;
+      }),
+      cancelAnimationFrame: cancelAnimationFrameMock,
+      setTimeout,
+      clearTimeout,
+    });
+    vi.stubGlobal("document", {
+      addEventListener: vi.fn(),
+      visibilityState: "visible",
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("aborts an in-flight createChildNode stream, rolls back the draft child, selects parent, and keeps aiError null", async () => {
+    const project = makeRegenerateProject();
+    const parentId = project.rootNodeId;
+    const encoder = new TextEncoder();
+    let capturedSignal: AbortSignal | undefined;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/projects" && !init?.method) {
+        return Promise.resolve(Response.json({ projects: [project] }));
+      }
+      if (url === `/api/projects/${project.id}/nodes/stream` && init?.method === "POST") {
+        capturedSignal = init.signal ?? undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        });
+        return Promise.resolve(
+          new Response(stream, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { useBranchMindStore } = await import("@/store/useBranchMindStore");
+    await useBranchMindStore.getState().hydrate({ force: true });
+    useBranchMindStore.getState().selectProject(project.id);
+
+    const draftNodeId = await useBranchMindStore
+      .getState()
+      .createChildNode(parentId, "branch", "Explore edge cases");
+    expect(draftNodeId).toBeTruthy();
+
+    await vi.waitFor(() => {
+      expect(streamController).not.toBeNull();
+    });
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Enqueue a partial delta, then abort before completion.
+    streamController!.enqueue(
+      encoder.encode(`event: delta\ndata: ${JSON.stringify({ contentDelta: "Partial answer..." })}\n\n`),
+    );
+    await vi.waitFor(() => {
+      expect(queuedFrames.size).toBeGreaterThan(0);
+    });
+
+    useBranchMindStore.getState().stopStreaming();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(useBranchMindStore.getState().streamingNodeId).toBeNull();
+    });
+
+    const state = useBranchMindStore.getState();
+    expect(cancelAnimationFrameMock).toHaveBeenCalled();
+    expect(state.creatingNodeId).toBeNull();
+    expect(state.streamingNodeId).toBeNull();
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.aiError).toBeNull();
+    expect(state.selectedNodeId).toBe(parentId);
+    expect(state.projects[0].nodes[draftNodeId!]).toBeUndefined();
+    expect(state.projects[0].nodes[parentId].children).not.toContain(draftNodeId);
+  });
+
+  it("aborts an in-flight appendNodeMessage stream, rolls back draft messages, and keeps aiError null", async () => {
+    const project = makeRegenerateProject();
+    const nodeId = project.rootNodeId;
+    const encoder = new TextEncoder();
+    let capturedSignal: AbortSignal | undefined;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/projects" && !init?.method) {
+        return Promise.resolve(Response.json({ projects: [project] }));
+      }
+      if (
+        url === `/api/projects/${project.id}/nodes/${nodeId}/messages/stream` &&
+        init?.method === "POST"
+      ) {
+        capturedSignal = init.signal ?? undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        });
+        return Promise.resolve(
+          new Response(stream, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { useBranchMindStore } = await import("@/store/useBranchMindStore");
+    await useBranchMindStore.getState().hydrate({ force: true });
+    useBranchMindStore.getState().selectProject(project.id);
+
+    await expect(
+      useBranchMindStore.getState().appendNodeMessage(nodeId, "Follow-up to cancel"),
+    ).resolves.toBe(true);
+    expect(useBranchMindStore.getState().projects[0].nodes[nodeId].messages).toHaveLength(6);
+
+    await vi.waitFor(() => {
+      expect(streamController).not.toBeNull();
+    });
+    streamController!.enqueue(
+      encoder.encode(`event: delta\ndata: ${JSON.stringify({ contentDelta: "Halfway..." })}\n\n`),
+    );
+
+    useBranchMindStore.getState().stopStreaming();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(useBranchMindStore.getState().streamingNodeId).toBeNull();
+    });
+
+    const state = useBranchMindStore.getState();
+    expect(state.creatingNodeId).toBeNull();
+    expect(state.streamingNodeId).toBeNull();
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.aiError).toBeNull();
+    expect(state.selectedNodeId).toBe(nodeId);
+    expect(state.projects[0].nodes[nodeId].messages).toHaveLength(4);
+    expect(state.projects[0].nodes[nodeId].updatedAt).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("aborts an in-flight populateBlankNode stream and restores the blank node without error", async () => {
+    const baseProject = makeRegenerateProject();
+    const blankNodeId = "blank_stop_node";
+    const blankNode = {
+      ...baseProject.nodes.project_regenerate_child,
+      id: blankNodeId,
+      title: "New branch",
+      summary: "Write the first message from the node detail panel.",
+      messages: [],
+    };
+    const project: Project = {
+      ...baseProject,
+      nodes: {
+        ...baseProject.nodes,
+        [baseProject.rootNodeId]: {
+          ...baseProject.nodes[baseProject.rootNodeId],
+          children: [...baseProject.nodes[baseProject.rootNodeId].children, blankNodeId],
+        },
+        [blankNodeId]: blankNode,
+      },
+    };
+    let capturedSignal: AbortSignal | undefined;
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/projects" && !init?.method) {
+        return Promise.resolve(Response.json({ projects: [project] }));
+      }
+      if (
+        url === `/api/projects/${project.id}/nodes/${blankNodeId}/populate` &&
+        init?.method === "POST"
+      ) {
+        capturedSignal = init.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const abortError = new Error("Aborted");
+            abortError.name = "AbortError";
+            reject(abortError);
+          });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { useBranchMindStore } = await import("@/store/useBranchMindStore");
+    await useBranchMindStore.getState().hydrate({ force: true });
+    useBranchMindStore.getState().selectProject(project.id);
+
+    await expect(
+      useBranchMindStore.getState().populateBlankNode(blankNodeId, "First question"),
+    ).resolves.toBe(true);
+    expect(useBranchMindStore.getState().projects[0].nodes[blankNodeId].messages).toHaveLength(2);
+
+    useBranchMindStore.getState().stopStreaming();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(useBranchMindStore.getState().streamingNodeId).toBeNull();
+    });
+
+    const state = useBranchMindStore.getState();
+    expect(state.creatingNodeId).toBeNull();
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.aiError).toBeNull();
+    expect(state.projects[0].nodes[blankNodeId].messages).toEqual([]);
+    expect(state.projects[0].nodes[blankNodeId].title).toBe("New branch");
+  });
+
+  it("aborts an initial project regenerate stream and clears its matching pending sync record without error", async () => {
+    const project = makeProject("project_stop_initial");
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/projects" && !init?.method) {
+        return Promise.resolve(Response.json({ projects: [project] }));
+      }
+      if (
+        url === `/api/projects/${project.id}/nodes/${project.rootNodeId}/regenerate` &&
+        init?.method === "POST"
+      ) {
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const abortError = new Error("Aborted");
+            abortError.name = "AbortError";
+            reject(abortError);
+          });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    writePendingProject(project, "synced");
+
+    const { useBranchMindStore } = await import("@/store/useBranchMindStore");
+    await useBranchMindStore.getState().hydrate({ force: true });
+    useBranchMindStore.getState().startPendingInitialProjectStream(project.id);
+
+    await vi.waitFor(() => {
+      expect(useBranchMindStore.getState().streamingNodeId).toBe(project.rootNodeId);
+    });
+
+    useBranchMindStore.getState().stopStreaming();
+
+    await vi.waitFor(() => {
+      expect(useBranchMindStore.getState().streamingNodeId).toBeNull();
+    });
+
+    const state = useBranchMindStore.getState();
+    expect(state.creatingNodeId).toBeNull();
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.aiError).toBeNull();
+    expect(state.pendingProjectSyncs[project.id]).toBeUndefined();
+    expect(readStoredPendingRecords().records).toEqual([]);
+  });
+});

@@ -26,6 +26,7 @@ type WorkspaceSidebarProps = {
   footer?: ReactNode;
   project: Project;
   selectedNodeId: string | null;
+  searchFocusRequest?: number;
   onSelectNode: (nodeId: string) => void;
   onCollapse: () => void;
   onOpenNotes?: () => void;
@@ -38,6 +39,17 @@ type OutlineRow = {
 
 type SidebarNavItem = "outline" | "projects";
 
+const MESSAGE_SEARCH_SNIPPET_CONTEXT_CHARS = 40;
+
+function isApplePlatform() {
+  if (typeof navigator === "undefined") return true;
+  const nav = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
 function getSidebarNavButtonClass(highlighted: boolean) {
   return `workspace-sidebar-nav-link inline-flex h-11 items-center justify-center gap-2 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-brand-200 ${
     getHighlightedActionClass(highlighted, "bg-neutral-100 text-neutral-700")
@@ -47,8 +59,35 @@ function getSidebarNavButtonClass(highlighted: boolean) {
 function matchesQuery(node: MindNode, normalized: string) {
   return (
     node.title.toLowerCase().includes(normalized) ||
-    node.summary.toLowerCase().includes(normalized)
+    node.summary.toLowerCase().includes(normalized) ||
+    node.messages.some((message) =>
+      message.content.toLowerCase().includes(normalized),
+    )
   );
+}
+
+export function getNodeMessageSearchSnippet(
+  node: MindNode,
+  normalized: string,
+): string | null {
+  if (!normalized) return null;
+
+  for (const message of node.messages) {
+    const matchIndex = message.content.toLowerCase().indexOf(normalized);
+    if (matchIndex === -1) continue;
+
+    const start = Math.max(0, matchIndex - MESSAGE_SEARCH_SNIPPET_CONTEXT_CHARS);
+    const end = Math.min(
+      message.content.length,
+      matchIndex + normalized.length + MESSAGE_SEARCH_SNIPPET_CONTEXT_CHARS,
+    );
+    const snippet = message.content.slice(start, end).replace(/\s+/g, " ").trim();
+    if (!snippet) continue;
+
+    return `${start > 0 ? "…" : ""}${snippet}${end < message.content.length ? "…" : ""}`;
+  }
+
+  return null;
 }
 
 function getDefaultExpandedNodeIds(project: Project) {
@@ -132,12 +171,15 @@ export function WorkspaceSidebar({
   footer,
   project,
   selectedNodeId,
+  searchFocusRequest = 0,
   onSelectNode,
   onCollapse,
   onOpenNotes,
 }: WorkspaceSidebarProps) {
   const { copy } = useLanguage();
   const [query, setQuery] = useState("");
+  const [shortcutBadge, setShortcutBadge] = useState("⌘K");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const navHighlight = useHighlightedAction<SidebarNavItem>({
     defaultAction: "outline",
   });
@@ -162,6 +204,20 @@ export function WorkspaceSidebar({
   const hasMatches = outlineRows.length > 0 || notesSearchSnippet !== null;
   const isOutlineNavHighlighted = navHighlight.isHighlighted("outline");
   const isProjectsNavHighlighted = navHighlight.isHighlighted("projects");
+
+  useEffect(() => {
+    if (!isApplePlatform()) {
+      setShortcutBadge("Ctrl K");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (searchFocusRequest <= 0) return;
+    const input = searchInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [searchFocusRequest]);
 
   useEffect(() => {
     if (previousProjectId.current === project.id) return;
@@ -235,15 +291,27 @@ export function WorkspaceSidebar({
       <div className="relative">
         <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500" size={16} />
         <input
+          ref={searchInputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (query) setQuery("");
+            event.currentTarget.blur();
+          }}
           aria-label={copy.workspace.searchProjectNodes}
           data-testid="node-search-input"
           placeholder={copy.workspace.searchNodes}
-          className="workspace-sidebar-search h-11 w-full rounded-xl border border-neutral-200 bg-white pl-10 pr-14 text-sm font-bold text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-brand-400 focus:ring-2 focus:ring-brand-200"
+          className="workspace-sidebar-search h-11 w-full rounded-xl border border-neutral-200 bg-white pl-10 pr-16 text-sm font-bold text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-brand-400 focus:ring-2 focus:ring-brand-200"
         />
-        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full bg-neutral-100 px-2 py-1 text-[11px] font-black text-neutral-500">
-          ⌘K
+        <span
+          aria-hidden="true"
+          data-testid="node-search-shortcut-badge"
+          className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full bg-neutral-100 px-2 py-1 text-[11px] font-black text-neutral-500"
+        >
+          {shortcutBadge}
         </span>
       </div>
 
@@ -335,6 +403,7 @@ export function WorkspaceSidebar({
                 depth={depth}
                 expanded={effectiveExpandedNodeIds.has(node.id)}
                 selected={selectedNodeId === node.id}
+                matchSnippet={normalized ? getNodeMessageSearchSnippet(node, normalized) : null}
                 onSelectNode={onSelectNode}
                 onToggleNode={toggleOutlineNode}
                 labels={{
@@ -365,6 +434,7 @@ function OutlineItem({
   depth,
   expanded,
   selected,
+  matchSnippet,
   onSelectNode,
   onToggleNode,
   labels,
@@ -373,6 +443,7 @@ function OutlineItem({
   depth: number;
   expanded: boolean;
   selected: boolean;
+  matchSnippet: string | null;
   onSelectNode: (nodeId: string) => void;
   onToggleNode: (nodeId: string) => void;
   labels: {
@@ -433,6 +504,14 @@ function OutlineItem({
         </span>
         <span className="min-w-0">
           <span className="line-clamp-2 text-sm font-black leading-5">{node.title}</span>
+          {matchSnippet && (
+            <span
+              data-testid="conversation-outline-match-snippet"
+              className="mt-0.5 line-clamp-2 block text-xs font-semibold leading-4 opacity-80"
+            >
+              {matchSnippet}
+            </span>
+          )}
           <span className="mt-0.5 block text-xs font-semibold leading-4 opacity-75">
             {labels.childCount(node.children.length)}
           </span>

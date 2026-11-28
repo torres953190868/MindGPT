@@ -3,6 +3,7 @@ import type { MetadataRoute } from "next";
 const appOrigin = (process.env.APP_ORIGIN ?? "https://branchmind.app").replace(/\/+$/, "");
 
 const publicRoutes: Array<{ path: string; priority: number }> = [
+  { path: "/demo", priority: 0.8 },
   { path: "/help", priority: 0.7 },
   { path: "/reader", priority: 0.7 },
   { path: "/privacy", priority: 0.3 },

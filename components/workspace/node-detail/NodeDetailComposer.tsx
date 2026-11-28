@@ -2,6 +2,7 @@
 
 import type {
   FormEvent,
+  KeyboardEvent,
   MouseEvent,
   PointerEvent,
 } from "react";
@@ -11,6 +12,7 @@ import {
   MessageSquare,
   Send,
   Sprout,
+  Square,
   X,
 } from "lucide-react";
 import {
@@ -33,8 +35,10 @@ type NodeDetailComposerProps = {
   isInitialSubmit: boolean;
   isBlankNode: boolean;
   hasSelectedTextContext: boolean;
+  isCreating: boolean;
   isComposerBusy: boolean;
   isCheckingInitialSubmit: boolean;
+  onStopStreaming?: () => void;
   displayError: string | null;
   errorId: string;
   statusId: string;
@@ -55,8 +59,10 @@ export function NodeDetailComposer({
   isInitialSubmit,
   isBlankNode,
   hasSelectedTextContext,
+  isCreating,
   isComposerBusy,
   isCheckingInitialSubmit,
+  onStopStreaming,
   displayError,
   errorId,
   statusId,
@@ -74,6 +80,27 @@ export function NodeDetailComposer({
   const isReplyModeHighlighted = modeHighlight.isHighlighted("reply");
   const isContinueModeHighlighted = modeHighlight.isHighlighted("continue");
   const isBranchModeHighlighted = modeHighlight.isHighlighted("branch");
+  const canStopStreaming =
+    isCreating &&
+    Boolean(onStopStreaming) &&
+    !composerControls.isPreparingAttachments &&
+    !isCheckingInitialSubmit;
+
+  function handleInstructionKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
+      return;
+    }
+
+    event.preventDefault();
+    if (isComposerBusy || !input.trim()) return;
+    const form = event.currentTarget.form;
+    if (!form) return;
+    if (typeof form.requestSubmit === "function") {
+      form.requestSubmit();
+    } else {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+  }
 
   return (
     <section className="node-detail-composer relative flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-neutral-200 bg-inherit pt-3">
@@ -198,11 +225,13 @@ export function NodeDetailComposer({
             <textarea
               value={input}
               onChange={(event) => onInputChange(event.target.value)}
+              onKeyDown={handleInstructionKeyDown}
               disabled={isComposerBusy}
               aria-label={copy.workspace.messageInstruction}
               aria-describedby={displayError ? errorId : undefined}
               data-testid="message-instruction-input"
               placeholder={composerPlaceholder}
+              enterKeyHint="send"
               rows={3}
               className={`message-instruction-input-scrollable h-full min-h-0 w-full overflow-y-auto resize-none bg-transparent px-3 pb-16 text-sm leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 transition disabled:cursor-not-allowed disabled:opacity-65 sm:px-4 ${
                 hasSelectedTextContext ? "pt-3" : "pt-4"
@@ -213,19 +242,32 @@ export function NodeDetailComposer({
               <ModelSelectorButton controls={composerControls} alignment="end" />
             </div>
             <div className="absolute bottom-3 right-3">
-              <button
-                type="submit"
-                disabled={isComposerBusy || !input.trim()}
-                aria-label={copy.workspace.send}
-                data-testid="send-message-button"
-                className="branchmind-primary-action inline-flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 p-0 text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {composerControls.isPreparingAttachments || isCheckingInitialSubmit ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Send size={14} />
-                )}
-              </button>
+              {canStopStreaming ? (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  aria-label={copy.workspace.stopGenerating}
+                  title={copy.workspace.stopGenerating}
+                  data-testid="stop-streaming-button"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-neutral-900 p-0 text-white shadow-sm transition hover:bg-neutral-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                >
+                  <Square size={12} className="fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isComposerBusy || !input.trim()}
+                  aria-label={copy.workspace.send}
+                  data-testid="send-message-button"
+                  className="branchmind-primary-action inline-flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 p-0 text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {composerControls.isPreparingAttachments || isCheckingInitialSubmit ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Send size={14} />
+                  )}
+                </button>
+              )}
             </div>
           </div>
           {isComposerBusy && (

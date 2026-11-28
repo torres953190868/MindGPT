@@ -24,6 +24,10 @@ import type { MockReply } from "@/lib/types";
 
 export { getJsonStringValuePrefix };
 
+export type DeepSeekStreamRequest = BranchMindReplyRequest & {
+  signal?: AbortSignal;
+};
+
 export type DeepSeekStreamingEvent =
   | { type: "delta"; contentDelta: string }
   | { type: "complete"; reply: MockReply };
@@ -45,23 +49,37 @@ function splitIntoChunks(value: string, chunkCount = 5) {
   return chunks;
 }
 
-function wait(ms: number) {
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
 async function* streamMockReply(
   body: BranchMindReplyRequest,
+  signal?: AbortSignal,
 ): AsyncGenerator<DeepSeekStreamingEvent> {
+  if (signal?.aborted) return;
   const reply = getMockReply(body);
   const delayMs = getMockStreamingDelayMs();
 
   for (const contentDelta of splitIntoChunks(reply.content)) {
-    if (delayMs > 0) await wait(delayMs);
+    if (signal?.aborted) return;
+    if (delayMs > 0) await wait(delayMs, signal);
+    if (signal?.aborted) return;
     yield { type: "delta", contentDelta };
   }
 
+  if (signal?.aborted) return;
   yield { type: "complete", reply };
 }
 
@@ -92,29 +110,55 @@ function getSseData(block: string) {
   return dataLines.length > 0 ? dataLines.join("\n") : null;
 }
 
-async function* readSseData(stream: ReadableStream<Uint8Array>) {
+async function* readSseData(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+) {
+  if (signal?.aborted) {
+    void stream.cancel().catch(() => undefined);
+    return;
+  }
+
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+  signal?.addEventListener("abort", onAbort, { once: true });
 
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const block = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const data = getSseData(block);
-      if (data) yield data;
-      boundary = buffer.indexOf("\n\n");
+  try {
+    while (true) {
+      if (signal?.aborted) return;
+      const { value, done } = await reader.read();
+      if (signal?.aborted) return;
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = getSseData(block);
+        if (data) yield data;
+        if (signal?.aborted) return;
+        boundary = buffer.indexOf("\n\n");
+      }
+
+      if (done) break;
     }
 
-    if (done) break;
+    if (signal?.aborted) return;
+    const trailingData = getSseData(buffer);
+    if (trailingData) yield trailingData;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // Lock may already be released after cancellation.
+    }
   }
-
-  const trailingData = getSseData(buffer);
-  if (trailingData) yield trailingData;
 }
 
 async function readErrorResponse(response: Response) {
@@ -129,8 +173,10 @@ type DeepSeekStreamPiece = {
 
 async function* readDeepSeekContentDeltas(
   stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
 ): AsyncGenerator<DeepSeekStreamPiece> {
-  for await (const data of readSseData(stream)) {
+  for await (const data of readSseData(stream, signal)) {
+    if (signal?.aborted) return;
     if (data === "[DONE]") return;
 
     let payload: unknown;
@@ -193,10 +239,15 @@ function normalizeStreamingError(
 }
 
 export async function* streamDeepSeekReply(
-  body: BranchMindReplyRequest,
+  body: DeepSeekStreamRequest,
 ): AsyncGenerator<DeepSeekStreamingEvent> {
+  const externalSignal = body.signal;
+  if (externalSignal?.aborted) {
+    return;
+  }
+
   if (isDeepSeekMockMode()) {
-    yield* streamMockReply(body);
+    yield* streamMockReply(body, externalSignal);
     return;
   }
 
@@ -208,6 +259,8 @@ export async function* streamDeepSeekReply(
   );
 
   for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+    if (externalSignal?.aborted) return;
+
     const candidate = candidates[candidateIndex];
     const provider = candidate.provider;
     const apiKey = getLlmProviderApiKey(provider);
@@ -219,7 +272,13 @@ export async function* streamDeepSeekReply(
     const model = candidate.model.model;
 
     for (let attempt = 1; attempt <= MAX_DEEPSEEK_ATTEMPTS; attempt += 1) {
+      if (externalSignal?.aborted) return;
+
       const controller = new AbortController();
+      const onExternalAbort = () => {
+        controller.abort(externalSignal?.reason);
+      };
+      externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
       const timeout = setTimeout(
         () => controller.abort(),
         getLlmRequestTimeoutMs(provider),
@@ -237,6 +296,8 @@ export async function* streamDeepSeekReply(
           model,
           controller.signal,
         );
+        if (externalSignal?.aborted) return;
+
         if (!response.ok) {
           throw createProviderHttpError(
             provider,
@@ -251,7 +312,8 @@ export async function* streamDeepSeekReply(
           });
         }
 
-        for await (const piece of readDeepSeekContentDeltas(response.body)) {
+        for await (const piece of readDeepSeekContentDeltas(response.body, externalSignal)) {
+          if (externalSignal?.aborted) return;
           if (piece.finishReason) {
             finishReason = piece.finishReason;
           }
@@ -271,6 +333,8 @@ export async function* streamDeepSeekReply(
           yield { type: "delta", contentDelta };
         }
 
+        if (externalSignal?.aborted) return;
+
         const reply = withReplyCitations(
           parseStreamingReply(
             rawReply,
@@ -287,9 +351,12 @@ export async function* streamDeepSeekReply(
             contentDelta: reply.content.slice(visibleContent.length),
           };
         }
+        if (externalSignal?.aborted) return;
         yield { type: "complete", reply };
         return;
       } catch (error) {
+        if (externalSignal?.aborted) return;
+
         const nextError = normalizeStreamingError(error, provider);
         lastError = nextError;
 
@@ -298,7 +365,8 @@ export async function* streamDeepSeekReply(
         }
 
         if (attempt < MAX_DEEPSEEK_ATTEMPTS) {
-          await wait(RETRY_DELAY_MS);
+          await wait(RETRY_DELAY_MS, externalSignal);
+          if (externalSignal?.aborted) return;
           continue;
         }
 
@@ -307,9 +375,11 @@ export async function* streamDeepSeekReply(
         }
       } finally {
         clearTimeout(timeout);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
       }
     }
   }
 
+  if (externalSignal?.aborted) return;
   throw lastError ?? new DeepSeekError("DeepSeek API call failed.");
 }

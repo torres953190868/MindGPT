@@ -145,6 +145,7 @@ export type BranchMindCrudActions = {
 
 export type BranchMindStreamingActions = {
   startPendingInitialProjectStream: (projectId: string) => void;
+  stopStreaming: () => void;
   createChildNode: (
     parentId: string,
     mode: Exclude<BranchType, "root">,

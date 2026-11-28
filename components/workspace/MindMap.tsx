@@ -168,13 +168,20 @@ export function MindMap({
   const homeOnboardingDemo = isHomeInlineComposer ? inlineNodeComposer?.onboardingDemo : undefined;
   const hasHomeOnboardingDemo = Boolean(homeOnboardingDemo);
   const autoPlayHomeDemo = homeOnboardingDemo?.autoPlay ?? false;
+  const allowIdleHomeDemoReplay = homeOnboardingDemo?.allowIdleReplay ?? false;
+  const replayHomeDemoRequest = homeOnboardingDemo?.replayRequest ?? 0;
   const isHomeComposerBusy = inlineNodeComposer?.isBusy ?? false;
   const [homeDemoPhase, setHomeDemoPhase] = useState<HomeOnboardingDemoPhase | "off">("off");
   // Read by the native pointer/wheel listeners and by centerHomeComposer, which must not
   // wait for a re-render after the demo is dismissed.
   const homeDemoPhaseRef = useRef<HomeOnboardingDemoPhase | "off">("off");
   const homeDemoStartedRef = useRef(false);
+  const prevAutoPlayHomeDemoRef = useRef(autoPlayHomeDemo);
+  const lastReplayRequestRef = useRef(replayHomeDemoRequest);
   const homeDemoDismissRef = useRef<(() => void) | null>(null);
+  const homeDemoPhaseChangeRef = useRef<
+    ((phase: HomeOnboardingDemoPhase | "off") => void) | null
+  >(null);
   const mobileLongPressDragEnabled =
     isMobileViewport && !isHomeInlineComposer;
 
@@ -405,6 +412,7 @@ export function MindMap({
 
   useLayoutEffect(() => {
     homeDemoDismissRef.current = homeOnboardingDemo?.onDismiss ?? null;
+    homeDemoPhaseChangeRef.current = homeOnboardingDemo?.onPhaseChange ?? null;
   });
 
   const startHomeDemo = useCallback(() => {
@@ -415,11 +423,46 @@ export function MindMap({
   }, []);
 
   // Layout effect: switch to "playing" before the first paint so the real composer never
-  // flashes before the demo card covers it.
+  // flashes before the demo card covers it, and stop immediately if autoPlay is revoked
+  // (e.g. when session hydration resolves to an authenticated returning user).
   useLayoutEffect(() => {
-    if (!autoPlayHomeDemo || homeDemoStartedRef.current) return;
-    startHomeDemo();
+    const wasAutoPlay = prevAutoPlayHomeDemoRef.current;
+    prevAutoPlayHomeDemoRef.current = autoPlayHomeDemo;
+    if (autoPlayHomeDemo && !homeDemoStartedRef.current) {
+      startHomeDemo();
+      return;
+    }
+    if (wasAutoPlay && !autoPlayHomeDemo && homeDemoPhaseRef.current === "playing") {
+      homeDemoPhaseRef.current = "off";
+      setHomeDemoPhase("off");
+    }
   }, [autoPlayHomeDemo, startHomeDemo]);
+
+  useEffect(() => {
+    homeDemoPhaseChangeRef.current?.(homeDemoPhase);
+  }, [homeDemoPhase]);
+
+  useEffect(() => {
+    if (
+      replayHomeDemoRequest <= 0 ||
+      replayHomeDemoRequest === lastReplayRequestRef.current
+    ) {
+      return;
+    }
+    lastReplayRequestRef.current = replayHomeDemoRequest;
+    if (isHomeComposerBusy) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const container = flowContainerRef.current;
+    if (
+      container &&
+      document.activeElement instanceof HTMLElement &&
+      container.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+    startHomeDemo();
+  }, [isHomeComposerBusy, replayHomeDemoRequest, startHomeDemo]);
 
   const getFlowContainer = useCallback(() => flowContainerRef.current, []);
 
@@ -466,7 +509,14 @@ export function MindMap({
   }, [centerHomeComposer, homeDemoPhase]);
 
   useEffect(() => {
-    if (!hasHomeOnboardingDemo || homeDemoPhase !== "off" || isHomeComposerBusy) return;
+    if (
+      !hasHomeOnboardingDemo ||
+      !allowIdleHomeDemoReplay ||
+      homeDemoPhase !== "off" ||
+      isHomeComposerBusy
+    ) {
+      return;
+    }
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let timerId: number | undefined;
@@ -520,7 +570,13 @@ export function MindMap({
       document.removeEventListener("visibilitychange", scheduleReplay);
       reducedMotion.removeEventListener("change", scheduleReplay);
     };
-  }, [hasHomeOnboardingDemo, homeDemoPhase, isHomeComposerBusy, startHomeDemo]);
+  }, [
+    allowIdleHomeDemoReplay,
+    hasHomeOnboardingDemo,
+    homeDemoPhase,
+    isHomeComposerBusy,
+    startHomeDemo,
+  ]);
 
   const getHomeCanvasPanBounds = useCallback(() => {
     const containerHeight = flowContainerRef.current?.clientHeight ?? window.innerHeight;

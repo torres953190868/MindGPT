@@ -50,6 +50,7 @@ export function NodeDetailPanel({
   deleteDescendantCount = 0,
   isCreating,
   streamingMessageId,
+  onStopStreaming,
   isNotesOpen,
   error,
   onToggleNotes,
@@ -447,8 +448,10 @@ export function NodeDetailPanel({
           isInitialSubmit={isInitialSubmit}
           isBlankNode={isBlankNode}
           hasSelectedTextContext={hasSelectedTextContext}
+          isCreating={isCreating}
           isComposerBusy={isComposerBusy}
           isCheckingInitialSubmit={isCheckingInitialSubmit}
+          onStopStreaming={onStopStreaming}
           displayError={displayError}
           errorId={errorId}
           statusId={statusId}

@@ -299,7 +299,7 @@ describe("default chat skills", () => {
     vi.unstubAllGlobals();
   });
 
-  it("exposes the bundled progressive-learning skill with a stable id", () => {
+  it("exposes the bundled progressive-learning skill with a stable id and no dead links", () => {
     const defaults = getDefaultChatSkills();
 
     expect(defaults).toHaveLength(1);
@@ -307,7 +307,33 @@ describe("default chat skills", () => {
     expect(defaults[0]?.name).toBe("progressive-learning");
     expect(defaults[0]?.description).toContain("渐进式学习教练");
     expect(defaults[0]?.instructions).toContain("教学循环");
+    expect(defaults[0]?.instructions).not.toContain("references/teaching-strategies.md");
     expect(defaults[0]?.version).toMatch(/^[a-f0-9]{8}$/);
+    expect(validateChatSkillForSend(defaults[0] ?? null)).not.toBeNull();
+  });
+
+  it("exposes an English bundled progressive-learning skill when language is 'en'", () => {
+    const zhSkill = getDefaultChatSkills("zh")[0];
+    const enSkills = getDefaultChatSkills("en");
+
+    expect(enSkills).toHaveLength(1);
+    const enSkill = enSkills[0];
+    expect(enSkill?.id).toBe(DEFAULT_PROGRESSIVE_LEARNING_SKILL_ID);
+    expect(enSkill?.name).toBe("progressive-learning");
+    expect(enSkill?.description).toContain("progressive learning coach");
+    expect(enSkill?.instructions).toContain("Teaching Loop");
+    expect(enSkill?.instructions).not.toContain("references/teaching-strategies.md");
+    expect(enSkill?.description).not.toBe(zhSkill?.description);
+    expect(enSkill?.version).toMatch(/^[a-f0-9]{8}$/);
+    expect(validateChatSkillForSend(enSkill ?? null)).not.toBeNull();
+
+    vi.stubGlobal("window", undefined);
+    const availableEn = readAvailableChatSkills("en");
+    expect(availableEn).toHaveLength(1);
+    expect(availableEn[0]?.description).toContain("progressive learning coach");
+
+    const foundEn = findChatSkillById(DEFAULT_PROGRESSIVE_LEARNING_SKILL_ID, "en");
+    expect(foundEn?.description).toContain("progressive learning coach");
   });
 
   it("identifies the default skill id", () => {

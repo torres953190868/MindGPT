@@ -19,6 +19,15 @@ const getWorkspaceCurriculumContextsForOwnerMock = vi.hoisted(() => vi.fn());
 const resolveUserMemorySlotForOwnerMock = vi.hoisted(() => vi.fn());
 const recordCanvasTurnMemoryForOwnerMock = vi.hoisted(() => vi.fn());
 const streamDeepSeekReplyMock = vi.hoisted(() => vi.fn());
+const logApiErrorMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/server/http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/server/http")>();
+  return {
+    ...actual,
+    logApiError: logApiErrorMock,
+  };
+});
 
 vi.mock("@/lib/server/auth", () => ({
   getBranchMindAuthContext: getBranchMindAuthContextMock,
@@ -69,7 +78,10 @@ const routeContext = {
   }),
 };
 
-function createAppendStreamRequest(body: Record<string, unknown> = {}) {
+function createAppendStreamRequest(
+  body: Record<string, unknown> = {},
+  signal?: AbortSignal,
+) {
   return new NextRequest(
     "http://localhost/api/projects/project_test/nodes/node_target/messages/stream",
     {
@@ -82,6 +94,7 @@ function createAppendStreamRequest(body: Record<string, unknown> = {}) {
         instruction: "Give a concrete worked example.",
         ...body,
       }),
+      ...(signal ? { signal } : {}),
     },
   );
 }
@@ -100,6 +113,7 @@ describe("POST /api/projects/[projectId]/nodes/[nodeId]/messages/stream", () => 
     resolveUserMemorySlotForOwnerMock.mockReset();
     recordCanvasTurnMemoryForOwnerMock.mockReset();
     streamDeepSeekReplyMock.mockReset();
+    logApiErrorMock.mockReset();
 
     getBranchMindAuthContextMock.mockResolvedValue({
       principal: { id: "user_test", email: null, authMode: "supabase" },
@@ -486,5 +500,42 @@ describe("POST /api/projects/[projectId]/nodes/[nodeId]/messages/stream", () => 
     expect(sseText).toContain('"code":"NODE_CONFLICT"');
     expect(sseText).toContain('"status":409');
     expect(recordCanvasTurnMemoryForOwnerMock).not.toHaveBeenCalled();
+  });
+
+  it("stops streaming on aborted request.signal without appending messages, recording memory, or logging 5xx errors", async () => {
+    const abortController = new AbortController();
+    streamDeepSeekReplyMock.mockImplementation(async function* (req: {
+      signal?: AbortSignal;
+    }) {
+      yield { type: "delta", contentDelta: "Partial follow-up" };
+      abortController.abort();
+      expect(req.signal?.aborted).toBe(true);
+      yield {
+        type: "complete",
+        reply: {
+          title: "Ignored",
+          summary: "Should not persist",
+          content: "Partial follow-up",
+        },
+      };
+    });
+
+    const { POST } = await import(
+      "@/app/api/projects/[projectId]/nodes/[nodeId]/messages/stream/route"
+    );
+    const request = createAppendStreamRequest({}, abortController.signal);
+    const response = await POST(request, routeContext);
+    const sseText = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(streamDeepSeekReplyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: request.signal }),
+    );
+    expect(sseText).toContain("Partial follow-up");
+    expect(sseText).not.toContain("event: complete");
+    expect(sseText).not.toContain("event: error");
+    expect(appendNodeMessageForOwnerMock).not.toHaveBeenCalled();
+    expect(recordCanvasTurnMemoryForOwnerMock).not.toHaveBeenCalled();
+    expect(logApiErrorMock).not.toHaveBeenCalled();
   });
 });

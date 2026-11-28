@@ -15,7 +15,6 @@ import { useRouter } from "next/navigation";
 import {
   Brain,
   BookOpen,
-  ChevronDown,
   Check,
   Clock3,
   Download,
@@ -25,13 +24,11 @@ import {
   FolderOpen,
   HelpCircle,
   Home,
-  LayoutTemplate,
   Loader2,
   Pencil,
   Plus,
   Search,
   Settings,
-  Share2,
   Star,
   Trash2,
   Upload,
@@ -51,10 +48,14 @@ type ProjectsSidebarNavItem =
   | "projects"
   | "curricula"
   | "recent"
+  | "starred"
   | "import"
+  | "settings"
   | "help"
   | "reader"
   | "home";
+
+type ProjectFilterMode = "all" | "starred";
 
 function getProjectsSidebarNavItemClass(highlighted: boolean) {
   return `projects-sidebar-nav-link inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-bold transition-all focus:outline-none focus:ring-2 focus:ring-brand-200 ${getHighlightedActionClass(
@@ -77,6 +78,7 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
   const projectDateFormatter = useMemo(() => createProjectDateFormatter(language), [language]);
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<ProjectFilterMode>("all");
   const [importError, setImportError] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -102,7 +104,7 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
   const updateProjectTitle = useBranchMindStore((state) => state.updateProjectTitle);
   const editingProjectId = editingProject?.id ?? null;
   const sidebarNavHighlight = useHighlightedAction<ProjectsSidebarNavItem>({
-    defaultAction: "projects",
+    defaultAction: filterMode === "starred" ? "starred" : "projects",
   });
   const [starredProjectIds, setStarredProjectIds] = useState<Set<string>>(() => {
     try {
@@ -166,11 +168,21 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
     editInputRef.current?.select();
   }, [editingProjectId]);
 
+  const starredProjectsCount = useMemo(
+    () => projects.filter((project) => starredProjectIds.has(project.id)).length,
+    [projects, starredProjectIds],
+  );
+
   const visibleProjects = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return projects;
-    return projects.filter((project) => project.title.toLowerCase().includes(normalized));
-  }, [projects, query]);
+    return projects.filter((project) => {
+      if (filterMode === "starred" && !starredProjectIds.has(project.id)) {
+        return false;
+      }
+      if (!normalized) return true;
+      return project.title.toLowerCase().includes(normalized);
+    });
+  }, [filterMode, projects, query, starredProjectIds]);
 
   const recentProject = useMemo(() => {
     if (projects.length === 0) return null;
@@ -460,7 +472,20 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
         >
           <Link
             href="/projects"
-            aria-current="page"
+            onClick={(event) => {
+              if (
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey &&
+                event.button === 0
+              ) {
+                event.preventDefault();
+              }
+              setFilterMode("all");
+            }}
+            aria-current={filterMode === "all" ? "page" : undefined}
+            data-testid="projects-navigation-projects-link"
             data-highlighted={sidebarNavHighlight.getDataHighlighted("projects")}
             {...sidebarNavHighlight.getPointerHoverHandlers("projects")}
             className={getProjectsSidebarNavItemClass(
@@ -509,31 +534,23 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
           </button>
           <button
             type="button"
-            disabled
-            className="inline-flex min-h-10 shrink-0 cursor-not-allowed items-center gap-2 rounded-md px-3 text-neutral-500 opacity-70"
+            onClick={() =>
+              setFilterMode((current) => (current === "starred" ? "all" : "starred"))
+            }
+            aria-pressed={filterMode === "starred"}
+            data-testid="projects-navigation-starred-button"
+            data-highlighted={sidebarNavHighlight.getDataHighlighted("starred")}
+            {...sidebarNavHighlight.getPointerHoverHandlers("starred")}
+            className={getProjectsSidebarNavItemClass(
+              sidebarNavHighlight.isHighlighted("starred"),
+            )}
           >
             <Star size={16} />
             {copy.projects.starred}
           </button>
-          <button
-            type="button"
-            disabled
-            className="inline-flex min-h-10 shrink-0 cursor-not-allowed items-center gap-2 rounded-md px-3 text-neutral-500 opacity-70"
-          >
-            <Share2 size={16} />
-            {copy.projects.sharedWithMe}
-          </button>
 
           <div className="my-3 hidden border-t border-neutral-200 lg:block" />
 
-          <button
-            type="button"
-            disabled
-            className="inline-flex min-h-10 shrink-0 cursor-not-allowed items-center gap-2 rounded-md px-3 text-neutral-500 opacity-70"
-          >
-            <LayoutTemplate size={16} />
-            {copy.projects.templates}
-          </button>
           <button
             type="button"
             onClick={openImportPicker}
@@ -552,14 +569,18 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
 
           <div className="my-3 hidden border-t border-neutral-200 lg:block" />
 
-          <button
-            type="button"
-            disabled
-            className="inline-flex min-h-10 shrink-0 cursor-not-allowed items-center gap-2 rounded-md px-3 text-neutral-600 opacity-60"
+          <Link
+            href="/settings/account"
+            data-testid="projects-navigation-settings-link"
+            data-highlighted={sidebarNavHighlight.getDataHighlighted("settings")}
+            {...sidebarNavHighlight.getPointerHoverHandlers("settings")}
+            className={getProjectsSidebarNavItemClass(
+              sidebarNavHighlight.isHighlighted("settings"),
+            )}
           >
             <Settings size={16} />
             {copy.common.settings}
-          </button>
+          </Link>
           <Link
             href="/help"
             data-testid="help-feedback-link"
@@ -609,10 +630,12 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
             </span>
             <div className="min-w-0">
               <h1 id="projects-title" className="truncate text-lg font-extrabold text-neutral-900">
-                {copy.common.projects}
+                {filterMode === "starred" ? copy.projects.starred : copy.common.projects}
               </h1>
               <p className="text-xs font-semibold text-neutral-600">
-                {copy.projects.projectCount(projects.length)}
+                {copy.projects.projectCount(
+                  filterMode === "starred" ? starredProjectsCount : projects.length,
+                )}
               </p>
             </div>
           </div>
@@ -659,12 +682,24 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
               </button>
               <button
                 type="button"
-                disabled
+                onClick={() =>
+                  setFilterMode((current) => (current === "starred" ? "all" : "starred"))
+                }
                 aria-label={copy.projects.filter}
-                className="inline-flex h-10 cursor-not-allowed items-center justify-center gap-2 rounded-md border border-neutral-300 bg-white px-3 text-sm font-bold text-neutral-600 opacity-60"
+                aria-pressed={filterMode === "starred"}
+                data-testid="project-filter-button"
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md border px-3 text-sm font-extrabold transition focus:outline-none focus:ring-2 focus:ring-brand-200 ${
+                  filterMode === "starred"
+                    ? "border-brand-300 bg-brand-50 text-brand-700 hover:bg-brand-100"
+                    : "border-neutral-300 bg-white text-neutral-700 hover:border-neutral-400 hover:bg-neutral-50"
+                }`}
               >
-                {copy.projects.allProjects}
-                <ChevronDown size={15} />
+                <Star
+                  size={15}
+                  fill={filterMode === "starred" ? "currentColor" : "none"}
+                  className={filterMode === "starred" ? "text-brand-600" : "text-neutral-500"}
+                />
+                {filterMode === "starred" ? copy.projects.starred : copy.projects.allProjects}
               </button>
             </div>
           </div>
@@ -743,19 +778,45 @@ export function ProjectCardList({ showCurriculumLink = false }: { showCurriculum
               </button>
             </section>
           ) : visibleProjects.length === 0 ? (
-            <section
-              aria-label={copy.projects.noMatchingProjects}
-              data-testid="project-search-empty-state"
-              className="project-card-list-panel flex flex-col items-center rounded-lg border border-neutral-200 bg-white p-10 text-center"
-            >
-              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-neutral-100 text-neutral-600">
-                <Search size={28} />
-              </span>
-              <h2 className="mt-4 text-lg font-extrabold text-neutral-900">{copy.projects.noMatchingProjects}</h2>
-              <p className="mt-2 text-sm font-semibold text-neutral-700">
-                {copy.projects.tryDifferentTitle}
-              </p>
-            </section>
+            filterMode === "starred" && !query.trim() ? (
+              <section
+                aria-label={copy.projects.noStarredProjects}
+                data-testid="project-starred-empty-state"
+                className="project-card-list-panel flex flex-col items-center rounded-lg border border-neutral-200 bg-white p-10 text-center"
+              >
+                <span className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-50 text-brand-500">
+                  <Star size={28} />
+                </span>
+                <h2 className="mt-4 text-lg font-extrabold text-neutral-900">
+                  {copy.projects.noStarredProjects}
+                </h2>
+                <p className="mx-auto mt-2 max-w-md text-sm font-semibold leading-6 text-neutral-700">
+                  {copy.projects.noStarredProjectsBody}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("all")}
+                  data-testid="show-all-projects-button"
+                  className="mt-5 inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-neutral-300 bg-white px-4 text-sm font-extrabold text-neutral-700 transition hover:border-neutral-400 hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                >
+                  {copy.projects.showAllProjects}
+                </button>
+              </section>
+            ) : (
+              <section
+                aria-label={copy.projects.noMatchingProjects}
+                data-testid="project-search-empty-state"
+                className="project-card-list-panel flex flex-col items-center rounded-lg border border-neutral-200 bg-white p-10 text-center"
+              >
+                <span className="grid h-14 w-14 place-items-center rounded-2xl bg-neutral-100 text-neutral-600">
+                  <Search size={28} />
+                </span>
+                <h2 className="mt-4 text-lg font-extrabold text-neutral-900">{copy.projects.noMatchingProjects}</h2>
+                <p className="mt-2 text-sm font-semibold text-neutral-700">
+                  {copy.projects.tryDifferentTitle}
+                </p>
+              </section>
+            )
           ) : (
             <div
               className="project-card-list-panel overflow-hidden rounded-lg border border-neutral-200 bg-white"
