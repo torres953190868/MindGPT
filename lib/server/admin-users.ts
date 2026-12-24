@@ -4,7 +4,8 @@ import { normalizeAccountPlan } from "@/lib/server/account-plan";
 import {
   getSupabaseUserAccountName,
   getSupabaseUserPublicEmail,
-  passwordSchema,
+  newPasswordSchema,
+  PASSWORD_TOO_WEAK_MESSAGE,
 } from "@/lib/server/auth-password";
 import { HttpError } from "@/lib/server/http";
 import {
@@ -19,7 +20,7 @@ export const ADMIN_USERS_SEARCH_SCAN_LIMIT = 1_000;
 const ADMIN_USERS_SEARCH_PAGE_SIZE = 200;
 
 export const adminResetPasswordSchema = z.object({
-  password: passwordSchema,
+  password: newPasswordSchema,
 });
 
 export type AdminUserListResult = {
@@ -246,13 +247,21 @@ export async function listAdminUsers({
 export async function resetAdminUserPassword(userId: string, password: string) {
   requireAdminUserStorage();
 
-  const parsed = passwordSchema.safeParse(password);
+  const parsed = newPasswordSchema.safeParse(password);
   if (!parsed.success) {
-    throw new HttpError("Password must be between 8 and 128 characters.", {
-      code: "ADMIN_PASSWORD_INVALID",
-      expose: true,
-      status: 400,
-    });
+    const passwordTooWeak = parsed.error.issues.some(
+      (issue) => issue.message === PASSWORD_TOO_WEAK_MESSAGE,
+    );
+    throw new HttpError(
+      passwordTooWeak
+        ? PASSWORD_TOO_WEAK_MESSAGE
+        : "Password must be between 8 and 128 characters.",
+      {
+        code: passwordTooWeak ? "PASSWORD_TOO_WEAK" : "ADMIN_PASSWORD_INVALID",
+        expose: true,
+        status: 400,
+      },
+    );
   }
 
   const { error } = await getSupabaseAdminClient().auth.admin.updateUserById(

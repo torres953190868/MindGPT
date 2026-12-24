@@ -6,16 +6,18 @@ import {
 } from "@/lib/server/auth-redirect";
 
 const createSupabaseCookieClientMock = vi.hoisted(() => vi.fn());
+const createSupabaseEphemeralAuthClientMock = vi.hoisted(() => vi.fn());
 const getSupabaseAdminClientMock = vi.hoisted(() => vi.fn());
 const hasSupabaseServerConfigMock = vi.hoisted(() => vi.fn());
-const signInWithOtpMock = vi.hoisted(() => vi.fn());
 const signInWithOAuthMock = vi.hoisted(() => vi.fn());
-const signUpMock = vi.hoisted(() => vi.fn());
 const signInWithPasswordMock = vi.hoisted(() => vi.fn());
+const ephemeralSignInWithPasswordMock = vi.hoisted(() => vi.fn());
 const createUserMock = vi.hoisted(() => vi.fn());
-const resetPasswordForEmailMock = vi.hoisted(() => vi.fn());
+const deleteUserMock = vi.hoisted(() => vi.fn());
 const updateUserMock = vi.hoisted(() => vi.fn());
+const signOutMock = vi.hoisted(() => vi.fn());
 const getUserMock = vi.hoisted(() => vi.fn());
+const getClaimsMock = vi.hoisted(() => vi.fn());
 const exchangeCodeForSessionMock = vi.hoisted(() => vi.fn());
 const tryMigrateAnonymousDataToUserMock = vi.hoisted(() => vi.fn());
 const authOriginEnvKeys = [
@@ -32,6 +34,7 @@ const originalAuthOriginEnv = new Map(
 
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseCookieClient: createSupabaseCookieClientMock,
+  createSupabaseEphemeralAuthClient: createSupabaseEphemeralAuthClientMock,
   getSupabaseAdminClient: getSupabaseAdminClientMock,
   hasSupabaseServerConfig: hasSupabaseServerConfigMock,
 }));
@@ -61,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const key of authOriginEnvKeys) {
     const value = originalAuthOriginEnv.get(key);
     if (value === undefined) {
@@ -85,7 +89,7 @@ describe("auth redirects", () => {
 
   it("builds a same-site callback URL with sanitized next", () => {
     const callbackUrl = new URL(
-      buildAuthCallbackUrl("https://branchmind.example/api/auth/magic-link", "/reader"),
+      buildAuthCallbackUrl("https://branchmind.example/api/auth/sign-in", "/reader"),
     );
 
     expect(callbackUrl.origin).toBe("https://branchmind.example");
@@ -121,16 +125,18 @@ describe("auth routes", () => {
   beforeEach(() => {
     vi.resetModules();
     createSupabaseCookieClientMock.mockReset();
+    createSupabaseEphemeralAuthClientMock.mockReset();
     getSupabaseAdminClientMock.mockReset();
     hasSupabaseServerConfigMock.mockReset();
-    signInWithOtpMock.mockReset();
     signInWithOAuthMock.mockReset();
-    signUpMock.mockReset();
     signInWithPasswordMock.mockReset();
+    ephemeralSignInWithPasswordMock.mockReset();
     createUserMock.mockReset();
-    resetPasswordForEmailMock.mockReset();
+    deleteUserMock.mockReset();
     updateUserMock.mockReset();
+    signOutMock.mockReset();
     getUserMock.mockReset();
+    getClaimsMock.mockReset();
     exchangeCodeForSessionMock.mockReset();
     tryMigrateAnonymousDataToUserMock.mockReset();
     tryMigrateAnonymousDataToUserMock.mockResolvedValue({
@@ -142,40 +148,26 @@ describe("auth routes", () => {
     hasSupabaseServerConfigMock.mockReturnValue(true);
     createSupabaseCookieClientMock.mockResolvedValue({
       auth: {
-        signInWithOtp: signInWithOtpMock,
         signInWithOAuth: signInWithOAuthMock,
-        signUp: signUpMock,
         signInWithPassword: signInWithPasswordMock,
-        resetPasswordForEmail: resetPasswordForEmailMock,
         updateUser: updateUserMock,
         getUser: getUserMock,
+        getClaims: getClaimsMock,
+        signOut: signOutMock,
         exchangeCodeForSession: exchangeCodeForSessionMock,
       },
+    });
+    createSupabaseEphemeralAuthClientMock.mockReturnValue({
+      auth: { signInWithPassword: ephemeralSignInWithPasswordMock },
     });
     getSupabaseAdminClientMock.mockReturnValue({
       auth: {
         admin: {
           createUser: createUserMock,
+          deleteUser: deleteUserMock,
         },
       },
     });
-  });
-
-  it("disables Supabase magic-link auth", async () => {
-    const { POST } = await import("@/app/api/auth/magic-link/route");
-
-    const response = await POST(
-      createJsonRequest("https://branchmind.example/api/auth/magic-link", {
-        email: "learner@example.com",
-        next: "/reader?document=doc_1",
-      }),
-    );
-    const body = await response.json();
-
-    expect(response.status).toBe(410);
-    expect(body.error.code).toBe("EMAIL_AUTH_DISABLED");
-    expect(createSupabaseCookieClientMock).not.toHaveBeenCalled();
-    expect(signInWithOtpMock).not.toHaveBeenCalled();
   });
 
   it("creates a username account, signs in, and migrates anonymous browser data", async () => {
@@ -284,6 +276,59 @@ describe("auth routes", () => {
     expect(signInWithPasswordMock).not.toHaveBeenCalled();
   });
 
+  it("rejects common passwords and passwords equal to the account name", async () => {
+    const { POST } = await import("@/app/api/auth/sign-up/route");
+
+    for (const [accountName, password] of [
+      ["learner-1", "password1"],
+      ["abcdefgh", "ABCDEFGH"],
+      ["learner-1", "88888888"],
+      ["learner-1", "AAAAAAAA"],
+    ]) {
+      const response = await POST(
+        createJsonRequest("https://branchmind.example/api/auth/sign-up", {
+          accountName,
+          password,
+        }),
+      );
+      const body = await response.json();
+
+      expect(response.status).toBe(400);
+      expect(body.error.code).toBe("PASSWORD_TOO_WEAK");
+    }
+    expect(createUserMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes a created user when sign-in after sign-up fails", async () => {
+    createUserMock.mockResolvedValue({
+      data: { user: { id: "created_user" } },
+      error: null,
+    });
+    signInWithPasswordMock.mockResolvedValue({
+      data: { user: null },
+      error: new Error("sign-in failed"),
+    });
+    deleteUserMock.mockResolvedValue({ error: new Error("delete failed") });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { POST } = await import("@/app/api/auth/sign-up/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/sign-up", {
+        accountName: "learner-1",
+        password: "an uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(body.error.code).toBe("SIGN_IN_AFTER_SIGN_UP_FAILED");
+    expect(deleteUserMock).toHaveBeenCalledWith("created_user");
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Failed to delete account after sign-in failed.",
+      expect.any(Error),
+    );
+  });
+
   it("signs in with password and migrates anonymous browser data", async () => {
     const anonymousSessionId = "anon_session_12345678901234567890";
     signInWithPasswordMock.mockResolvedValue({
@@ -359,6 +404,106 @@ describe("auth routes", () => {
       email: "learner-1@users.branchmind.invalid",
       password: "correct horse battery",
     });
+  });
+
+  it("allows existing users to sign in with a common password", async () => {
+    signInWithPasswordMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_weak_password",
+          email: "learner@example.com",
+          email_confirmed_at: "2026-05-16T00:00:00.000Z",
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/sign-in/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/sign-in", {
+        accountName: "learner@example.com",
+        password: "password1",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(signInWithPasswordMock).toHaveBeenCalledWith({
+      email: "learner@example.com",
+      password: "password1",
+    });
+  });
+
+  it("enforces sign-in account limits across session cookies and user agents", async () => {
+    signInWithPasswordMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_limit",
+          email: "learner@example.com",
+          email_confirmed_at: "2026-05-16T00:00:00.000Z",
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/sign-in/route");
+    const responses: Response[] = [];
+
+    for (let index = 0; index < 11; index += 1) {
+      responses.push(
+        await POST(
+          createJsonRequest(
+            "https://branchmind.example/api/auth/sign-in",
+            {
+              accountName: "learner@example.com",
+              password: "correct horse battery",
+            },
+            {
+              Cookie: `branchmind_session=branchmind_session_${String(index).padStart(4, "0")}`,
+              "User-Agent": `auth-test-agent-${index}`,
+              "x-forwarded-for": "198.51.100.10",
+            },
+          ),
+        ),
+      );
+    }
+
+    expect(responses.slice(0, 10).every((response) => response.status === 200)).toBe(true);
+    expect(responses[10].status).toBe(429);
+    expect(responses[10].headers.get("Retry-After")).toBeTruthy();
+    expect(signInWithPasswordMock).toHaveBeenCalledTimes(10);
+  });
+
+  it("enforces the sign-in IP limit across distinct accounts", async () => {
+    signInWithPasswordMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_ip_limit",
+          email: "learner@example.com",
+          email_confirmed_at: "2026-05-16T00:00:00.000Z",
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/sign-in/route");
+    const responses: Response[] = [];
+
+    for (let index = 0; index < 21; index += 1) {
+      responses.push(
+        await POST(
+          createJsonRequest(
+            "https://branchmind.example/api/auth/sign-in",
+            {
+              accountName: `learner-${index}@example.com`,
+              password: "correct horse battery",
+            },
+            { "x-forwarded-for": "198.51.100.20" },
+          ),
+        ),
+      );
+    }
+
+    expect(responses.slice(0, 20).every((response) => response.status === 200)).toBe(true);
+    expect(responses[20].status).toBe(429);
+    expect(signInWithPasswordMock).toHaveBeenCalledTimes(20);
   });
 
   it("rejects unverified password sign-ins without migrating data", async () => {
@@ -441,41 +586,341 @@ describe("auth routes", () => {
     });
   });
 
-  it("disables email password recovery", async () => {
-    const { POST } = await import("@/app/api/auth/forgot-password/route");
-
-    const response = await POST(
-      createJsonRequest("https://branchmind.example/api/auth/forgot-password", {
-        email: "Learner@Example.com",
-        next: "/reader",
-      }),
-    );
-    const body = await response.json();
-
-    expect(response.status).toBe(410);
-    expect(body.error.code).toBe("EMAIL_AUTH_DISABLED");
-    expect(resetPasswordForEmailMock).not.toHaveBeenCalled();
-  });
-
-  it("updates password only with a valid recovery session", async () => {
-    getUserMock.mockResolvedValue({
-      data: { user: { id: "user_reset", email: "learner@example.com" } },
-      error: null,
-    });
-    updateUserMock.mockResolvedValue({ data: { user: { id: "user_reset" } }, error: null });
+  it("requires an authenticated user before updating a password", async () => {
+    getUserMock.mockResolvedValue({ data: { user: null }, error: null });
     const { POST } = await import("@/app/api/auth/update-password/route");
 
     const response = await POST(
       createJsonRequest("https://branchmind.example/api/auth/update-password", {
         password: "new correct horse",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body.error.code).toBe("AUTH_REQUIRED");
+  });
+
+  it("requires and verifies the current password for password identities", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_password",
+          email: "learner@example.com",
+          app_metadata: { providers: ["email"] },
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const missingCurrentResponse = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const missingCurrentBody = await missingCurrentResponse.json();
+    expect(missingCurrentResponse.status).toBe(400);
+    expect(missingCurrentBody.error.code).toBe("CURRENT_PASSWORD_REQUIRED");
+
+    ephemeralSignInWithPasswordMock.mockResolvedValue({
+      data: { user: null },
+      error: new Error("invalid password"),
+    });
+    const invalidCurrentResponse = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        currentPassword: "wrong password",
+        password: "new uncommon phrase",
+      }),
+    );
+    const invalidCurrentBody = await invalidCurrentResponse.json();
+    expect(invalidCurrentResponse.status).toBe(403);
+    expect(invalidCurrentBody.error.code).toBe("CURRENT_PASSWORD_INVALID");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unchanged password and updates a new password while revoking other sessions", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_password",
+          email: "learner@example.com",
+          app_metadata: { providers: ["email"] },
+        },
+      },
+      error: null,
+    });
+    ephemeralSignInWithPasswordMock.mockResolvedValue({
+      data: { user: { id: "user_password" } },
+      error: null,
+    });
+    updateUserMock.mockResolvedValue({ data: { user: { id: "user_password" } }, error: null });
+    signOutMock.mockResolvedValue({ error: null });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const unchangedResponse = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        currentPassword: "existing password",
+        password: "existing password",
+      }),
+    );
+    const unchangedBody = await unchangedResponse.json();
+    expect(unchangedResponse.status).toBe(400);
+    expect(unchangedBody.error.code).toBe("PASSWORD_UNCHANGED");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        currentPassword: "existing password",
+        password: "new uncommon phrase",
         next: "/projects",
+      }),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      next: "/projects",
+      otherSessionsRevoked: true,
+    });
+    expect(updateUserMock).toHaveBeenCalledWith({ password: "new uncommon phrase" });
+    expect(signOutMock).toHaveBeenCalledWith({ scope: "others" });
+  });
+
+  it("does not fail a password update when revoking other sessions throws", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_password",
+          email: "learner@example.com",
+          app_metadata: { providers: ["email"] },
+        },
+      },
+      error: null,
+    });
+    ephemeralSignInWithPasswordMock.mockResolvedValue({
+      data: { user: { id: "user_password" } },
+      error: null,
+    });
+    updateUserMock.mockResolvedValue({ data: { user: { id: "user_password" } }, error: null });
+    signOutMock.mockRejectedValue(new Error("revocation failed"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        currentPassword: "existing password",
+        password: "new uncommon phrase",
       }),
     );
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toMatchObject({ ok: true, next: "/projects" });
-    expect(updateUserMock).toHaveBeenCalledWith({ password: "new correct horse" });
+    expect(body.otherSessionsRevoked).toBe(false);
+    expect(signOutMock).toHaveBeenCalledWith({ scope: "others" });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Unable to revoke other sessions after password update.",
+      expect.any(Error),
+    );
+  });
+
+  it("allows OAuth-only users to set a password after recent sign-in", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 5 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    updateUserMock.mockResolvedValue({ data: { user: { id: "user_oauth" } }, error: null });
+    signOutMock.mockResolvedValue({ error: null });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(createSupabaseEphemeralAuthClientMock).not.toHaveBeenCalled();
+    expect(updateUserMock).toHaveBeenCalledWith({ password: "new uncommon phrase" });
+  });
+
+  it("requires OAuth-only users to reauthenticate after stale session authentication", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 11 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it("requires reauthentication when the user signed in recently on another session", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+          last_sign_in_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 11 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it("requires reauthentication when the verified claims belong to another user", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "different_user",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 2 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["string-only", ["oauth"]],
+  ])("requires reauthentication when claims.amr is %s", async (_, amr) => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          ...(amr === undefined ? {} : { amr }),
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
   });
 
   it("validates origin and returns the Supabase Google OAuth URL", async () => {

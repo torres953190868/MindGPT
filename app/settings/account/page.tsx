@@ -51,6 +51,7 @@ export default function AccountSettingsPage() {
   );
   const [nameMessage, setNameMessage] = useState<string | null>(null);
 
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
@@ -123,15 +124,39 @@ export default function AccountSettingsPage() {
       const res = await fetch("/api/auth/update-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: newPassword }),
+        body: JSON.stringify({
+          ...(account.hasPassword ? { currentPassword } : {}),
+          password: newPassword,
+        }),
       });
       if (res.ok) {
+        setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
         setPasswordMessage(copy.settings.passwordUpdated);
       } else {
-        const data = await res.json().catch(() => null);
-        setPasswordMessage(data?.error?.message ?? copy.settings.failedUpdate);
+        const data = (await res.json().catch(() => null)) as {
+          error?: string | { code?: string; message?: string };
+        } | null;
+        const errorCode =
+          typeof data?.error === "string"
+            ? data.error === "Too many requests."
+              ? "TOO_MANY_REQUESTS"
+              : ""
+            : data?.error?.code ?? "";
+        const errorMessage =
+          typeof data?.error === "string" ? data.error : data?.error?.message;
+        const localizedErrors: Record<string, string> = {
+          PASSWORD_TOO_WEAK: copy.settings.passwordTooWeak,
+          CURRENT_PASSWORD_REQUIRED: copy.settings.currentPasswordRequired,
+          CURRENT_PASSWORD_INVALID: copy.settings.currentPasswordInvalid,
+          PASSWORD_UNCHANGED: copy.settings.passwordUnchanged,
+          REAUTH_REQUIRED: copy.settings.reauthRequired,
+          TOO_MANY_REQUESTS: copy.settings.tooManyRequests,
+        };
+        setPasswordMessage(
+          localizedErrors[errorCode] ?? errorMessage ?? copy.settings.failedUpdate,
+        );
       }
     } finally {
       setSavingPassword(false);
@@ -254,6 +279,16 @@ export default function AccountSettingsPage() {
       <SettingsCard title={copy.settings.password} description={copy.settings.passwordDescription}>
         {canEditAccount ? (
           <div className="space-y-3">
+            {account?.hasPassword && (
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder={copy.settings.currentPassword}
+                autoComplete="current-password"
+                className={inputClassName}
+              />
+            )}
             <input
               type="password"
               value={newPassword}
@@ -274,14 +309,20 @@ export default function AccountSettingsPage() {
               <button
                 type="button"
                 onClick={handleUpdatePassword}
-                disabled={savingPassword || !newPassword}
+                disabled={
+                  savingPassword ||
+                  !newPassword ||
+                  Boolean(account?.hasPassword && !currentPassword)
+                }
                 className={primaryButtonClassName}
               >
                 {savingPassword && <Loader2 size={14} className="animate-spin" />}
                 {copy.auth.updatePassword}
               </button>
               {passwordMessage && (
-                <p className={`text-sm font-bold ${passwordMessage === copy.settings.passwordUpdated ? "text-success-600" : "text-danger-600"}`}>
+                <p
+                  className={`text-sm font-bold ${passwordMessage === copy.settings.passwordUpdated ? "text-success-600" : "text-danger-600"}`}
+                >
                   {passwordMessage}
                 </p>
               )}

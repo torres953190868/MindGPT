@@ -18,7 +18,7 @@ import {
 } from "@/lib/client/auth-email";
 import { useAuthStore } from "@/store/useAuthStore";
 
-export type AuthMode = "sign-in" | "sign-up" | "forgot-password" | "reset-password";
+export type AuthMode = "sign-in" | "sign-up";
 
 export type AuthApiResult = {
   ok?: boolean;
@@ -50,7 +50,12 @@ type AuthCredentialsFormProps = {
 function getApiError(data: unknown, fallback: string) {
   if (data && typeof data === "object") {
     const error = (data as AuthApiResult).error;
-    if (typeof error === "string") return new AuthApiError(error, null);
+    if (typeof error === "string") {
+      return new AuthApiError(
+        error,
+        error === "Too many requests." ? "TOO_MANY_REQUESTS" : null,
+      );
+    }
     if (error && typeof error === "object" && typeof error.message === "string") {
       return new AuthApiError(
         error.message,
@@ -101,22 +106,8 @@ export function AuthCredentialsForm({
       submitLabel: copy.auth.createAccount,
       pendingLabel: copy.auth.creatingAccount,
     },
-    "forgot-password": {
-      title: copy.auth.resetPassword,
-      eyebrow: copy.auth.forgotEyebrow,
-      submitLabel: copy.auth.sendResetLink,
-      pendingLabel: copy.auth.sending,
-    },
-    "reset-password": {
-      title: copy.auth.chooseNewPassword,
-      eyebrow: copy.auth.secureAccount,
-      submitLabel: copy.auth.updatePassword,
-      pendingLabel: copy.auth.updating,
-    },
   }[mode];
-  const needsAccountName = mode !== "reset-password";
-  const needsPassword = mode !== "forgot-password";
-  const needsConfirmation = mode === "sign-up" || mode === "reset-password";
+  const needsConfirmation = mode === "sign-up";
   const [accountName, setAccountName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -145,6 +136,16 @@ export function AuthCredentialsForm({
       if (authError.code === "SIGN_IN_FAILED") return copy.auth.signInFailed;
       if (authError.code === "ACCOUNT_NAME_TAKEN") return copy.auth.accountNameTaken;
       if (authError.code === "SIGN_UP_FAILED") return copy.auth.signUpFailed;
+      if (authError.code === "PASSWORD_TOO_WEAK") return copy.auth.passwordTooWeak;
+      if (authError.code === "CURRENT_PASSWORD_REQUIRED") {
+        return copy.auth.currentPasswordRequired;
+      }
+      if (authError.code === "CURRENT_PASSWORD_INVALID") {
+        return copy.auth.currentPasswordInvalid;
+      }
+      if (authError.code === "PASSWORD_UNCHANGED") return copy.auth.passwordUnchanged;
+      if (authError.code === "REAUTH_REQUIRED") return copy.auth.reauthRequired;
+      if (authError.code === "TOO_MANY_REQUESTS") return copy.auth.tooManyRequests;
     }
     return authError instanceof Error ? authError.message : fallback;
   }
@@ -157,7 +158,7 @@ export function AuthCredentialsForm({
 
   function validateForm() {
     const trimmedAccountName = accountName.trim();
-    if (needsAccountName && !trimmedAccountName) {
+    if (!trimmedAccountName) {
       return copy.auth.validationAccountRequired;
     }
     if (mode === "sign-up" && trimmedAccountName.length < 3) {
@@ -169,8 +170,8 @@ export function AuthCredentialsForm({
     if (mode === "sign-up" && !/^[a-z0-9._-]+$/i.test(trimmedAccountName)) {
       return copy.auth.validationAccountChars;
     }
-    if (needsPassword && password.length < 8) return copy.auth.validationPasswordShort;
-    if (needsPassword && password.length > 128) return copy.auth.validationPasswordLong;
+    if (password.length < 8) return copy.auth.validationPasswordShort;
+    if (password.length > 128) return copy.auth.validationPasswordLong;
     if (needsConfirmation && password !== confirmPassword) {
       return copy.auth.validationPasswordMismatch;
     }
@@ -191,7 +192,7 @@ export function AuthCredentialsForm({
     setStatus(null);
 
     try {
-      if (needsAccountName) writeRememberedAuthAccountName(accountName);
+      writeRememberedAuthAccountName(accountName);
 
       if (mode === "sign-in") {
         const result = await postJson(
@@ -225,30 +226,6 @@ export function AuthCredentialsForm({
         return;
       }
 
-      if (mode === "forgot-password") {
-        await postJson(
-          "/api/auth/forgot-password",
-          {
-            accountName,
-            next: nextPath,
-          },
-          copy.auth.authFailed,
-        );
-        setStatus(copy.auth.recoveryStatus);
-        return;
-      }
-
-      const result = await postJson(
-        "/api/auth/update-password",
-        {
-          password,
-          next: nextPath,
-        },
-        copy.auth.authFailed,
-      );
-      setPassword("");
-      setConfirmPassword("");
-      await onSuccess(result);
     } catch (authError) {
       setError(getLocalizedAuthError(authError, copy.auth.authFailed));
     } finally {
@@ -272,7 +249,7 @@ export function AuthCredentialsForm({
       window.location.assign(result.url);
     } catch (authError) {
       setError(
-        authError instanceof Error ? authError.message : copy.auth.googleSignInFailed,
+        getLocalizedAuthError(authError, copy.auth.googleSignInFailed),
       );
       setIsSubmitting(false);
     }
@@ -290,31 +267,29 @@ export function AuthCredentialsForm({
       </div>
 
       <form onSubmit={handleSubmit} className="mt-5 space-y-3">
-        {needsAccountName && (
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-black text-neutral-800">
-              {copy.auth.accountName}
-            </span>
-            <span className="relative block">
-              <UserRound
-                aria-hidden="true"
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
-              />
-              <input
-                type="text"
-                value={accountName}
-                onChange={(event) => setAccountName(event.target.value)}
-                autoComplete="username"
-                disabled={isSubmitting}
-                data-testid="auth-account-name-input"
-                className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
-              />
-            </span>
-          </label>
-        )}
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-black text-neutral-800">
+            {copy.auth.accountName}
+          </span>
+          <span className="relative block">
+            <UserRound
+              aria-hidden="true"
+              size={17}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
+            />
+            <input
+              type="text"
+              value={accountName}
+              onChange={(event) => setAccountName(event.target.value)}
+              autoComplete="username"
+              disabled={isSubmitting}
+              data-testid="auth-account-name-input"
+              className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
+            />
+          </span>
+        </label>
 
-        {needsPassword && (
+        <div>
           <label className="block">
             <span className="mb-1.5 block text-sm font-black text-neutral-800">
               {copy.auth.password}
@@ -344,7 +319,12 @@ export function AuthCredentialsForm({
               </button>
             </span>
           </label>
-        )}
+          {mode === "sign-in" && (
+            <p className="mt-1.5 text-xs font-semibold text-neutral-600">
+              {copy.auth.forgotPasswordHint}
+            </p>
+          )}
+        </div>
 
         {needsConfirmation && (
           <label className="block">
@@ -440,17 +420,6 @@ export function AuthCredentialsForm({
         </p>
       )}
 
-      {mode === "forgot-password" && (
-        <p className="mt-5 text-center text-sm font-semibold text-neutral-600">
-          {copy.auth.rememberedIt}{" "}
-          <Link
-            href={`/auth/sign-in?${new URLSearchParams({ next: nextPath }).toString()}`}
-            className="font-black text-brand-800 underline decoration-brand-200 underline-offset-4"
-          >
-            {copy.auth.signIn}
-          </Link>
-        </p>
-      )}
     </>
   );
 }

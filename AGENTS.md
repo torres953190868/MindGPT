@@ -316,11 +316,14 @@ npm run e2e
 ## Security Considerations
 
 - **Origin validation:** Mutating routes must call `assertValidRequestOrigin()`. Production requires `APP_ORIGIN` or `ALLOWED_ORIGINS`/`TRUSTED_ORIGINS` to be configured.
-- **Rate limiting:** Implemented in `lib/server/rate-limit.ts`. Uses Supabase when available; falls back to an in-memory map. Rate-limit keys include session ID, action, and a client fingerprint.
+- **Rate limiting:** Implemented in `lib/server/rate-limit.ts`. Supabase limits increment atomically through the service-role-only `increment_rate_limit` RPC and fall back to an in-memory map if the RPC fails. General limits key by session/action/client fingerprint; auth limits use shared IP, account-email, or user-id keys without session IDs or user agents.
 - **Authentication:**
   - Supabase Auth is required in production.
   - BranchMind creates account-name/password users server-side with `SUPABASE_SERVICE_ROLE_KEY`, mapping them to internal emails under `users.branchmind.invalid`.
-  - Public email sign-up, magic-link sign-in, and email password recovery are disabled.
+  - New passwords reject common passwords and values made from one repeated character. Existing users may continue signing in with their existing passwords.
+  - Sign-up rejects passwords matching the account name, case-insensitively.
+  - Public email sign-up, magic-link sign-in, and email password recovery routes are removed. Administrators can reset passwords from `/admin/users`.
+  - Updating a password requires the current password for email/password accounts. OAuth-only users need a verified current-session authentication within the last ten minutes. Successful changes attempt to revoke all other sessions.
   - Existing Supabase email users can sign in by typing their email as the account name.
   - Without Supabase, a local HTTP-only session cookie is used.
 - **Session cookie:** `branchmind_session` is `httpOnly`, `sameSite: "lax"`, and `secure` in production.
@@ -352,6 +355,10 @@ Supabase migrations are in `supabase/migrations/` and must be applied before usi
 - `20260526020000_branchmind_language_preference.sql`
 - `20260630000000_branchmind_plan_model_access.sql`
 - `20260729000000_branchmind_daily_ai_usage.sql`
+
+**Auth/rate limiting**
+
+- `20261224000000_rate_limit_atomic_increment.sql`
 
 **PDF/RAG**
 

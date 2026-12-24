@@ -84,6 +84,13 @@ const dailyAiUsageMigration = readFileSync(
   ),
   "utf8",
 );
+const rateLimitAtomicIncrementMigration = readFileSync(
+  join(
+    process.cwd(),
+    "supabase/migrations/20261224000000_rate_limit_atomic_increment.sql",
+  ),
+  "utf8",
+);
 const agentDailyUsageMigration = readFileSync(
   join(process.cwd(), "supabase/migrations/20260805000000_agent_daily_usage.sql"),
   "utf8",
@@ -156,6 +163,30 @@ describe("Supabase foundation migration", () => {
       expect(migration).toContain(`alter table public.${table} enable row level security`);
       expect(migration).toContain(`revoke all on public.${table} from anon, authenticated`);
     }
+  });
+
+  it("increments rate limits atomically through a service-role RPC", () => {
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "create or replace function public.increment_rate_limit(",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "security definer set search_path = public",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain("on conflict (key) do update set");
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "when rate_limit_row.reset_at <= now() then 1",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "p_table text default 'rate_limits'",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain("insert into public.%I as rate_limit_row");
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "revoke all on function public.increment_rate_limit(",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "text, text, text, text, integer, text",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain("to service_role");
   });
 
   it("adds project notes persistence", () => {

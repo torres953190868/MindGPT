@@ -303,6 +303,42 @@ describe("GET /api/account", () => {
     expect(response.status).toBe(200);
     expect(body.usage.aiMessages).toEqual({ used: 0, limit: 50 });
   });
+
+  it("reports whether the signed-in user has a password identity", async () => {
+    getOptionalSupabaseUserMock.mockResolvedValue({
+      id: "user_test",
+      email: "learner@example.com",
+      app_metadata: { providers: ["email", "google"] },
+    });
+    const { GET } = await import("@/app/api/account/route");
+
+    const response = await GET(createGetRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.hasPassword).toBe(true);
+  });
+
+  it("reports no password identity for OAuth-only users, guests, and local sessions", async () => {
+    getOptionalSupabaseUserMock.mockResolvedValue({
+      id: "user_oauth",
+      email: "learner@example.com",
+      app_metadata: { providers: ["google"] },
+      identities: [{ provider: "google" }],
+    });
+    const { GET } = await import("@/app/api/account/route");
+
+    const accountResponse = await GET(createGetRequest());
+    expect((await accountResponse.json()).hasPassword).toBe(false);
+
+    getOptionalSupabaseUserMock.mockResolvedValue(null);
+    const guestResponse = await GET(createGetRequest());
+    expect((await guestResponse.json()).hasPassword).toBe(false);
+
+    hasSupabaseServerConfigMock.mockReturnValue(false);
+    const localResponse = await GET(createGetRequest());
+    expect((await localResponse.json()).hasPassword).toBe(false);
+  });
 });
 
 function createDeleteRequest() {

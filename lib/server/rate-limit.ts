@@ -13,9 +13,23 @@ type SupabaseRateLimitRow = {
   reset_at?: string | null;
 };
 
+type RateLimitBucketOptions = {
+  action: string;
+  sessionId: string;
+  limit: number;
+  windowMs: number;
+};
+
 export type RateLimitOptions = {
   action: string;
   sessionId: string;
+  limit: number;
+  windowMs: number;
+};
+
+export type KeyedRateLimitOptions = {
+  action: string;
+  key: string;
   limit: number;
   windowMs: number;
 };
@@ -50,12 +64,16 @@ function warnAboutMapFallback(reason: string, error?: unknown) {
   );
 }
 
-function getClientFingerprint(request: NextRequest) {
+export function getClientIp(request: NextRequest) {
   const forwardedFor = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const realIp = request.headers.get("x-real-ip")?.trim();
-  const userAgent = request.headers.get("user-agent")?.slice(0, 80) ?? "unknown";
+  return forwardedFor || realIp || "unknown";
+}
 
-  return `${forwardedFor || realIp || "local"}:${userAgent}`;
+function getClientFingerprint(request: NextRequest) {
+  const userAgent = request.headers.get("user-agent")?.slice(0, 80) ?? "unknown";
+  const clientIp = getClientIp(request);
+  return `${clientIp === "unknown" ? "local" : clientIp}:${userAgent}`;
 }
 
 function pruneExpired(now: number) {
@@ -118,10 +136,6 @@ function getSupabaseClient() {
   return supabaseClient;
 }
 
-function getRateLimitTableName() {
-  return process.env.RATE_LIMIT_TABLE ?? "rate_limits";
-}
-
 function normalizeSupabaseRow(data: unknown): SupabaseRateLimitRow | null {
   return data && typeof data === "object"
     ? (data as SupabaseRateLimitRow)
@@ -136,6 +150,10 @@ function getRowResetAt(row: SupabaseRateLimitRow) {
 function getRowCount(row: SupabaseRateLimitRow) {
   const count = Number(row.count ?? 0);
   return Number.isFinite(count) && count >= 0 ? count : 0;
+}
+
+function getRateLimitTable() {
+  return process.env.RATE_LIMIT_TABLE ?? "rate_limits";
 }
 
 async function hashRateLimitKey(key: string) {
@@ -153,9 +171,8 @@ async function hashRateLimitKey(key: string) {
 
 async function checkSupabaseRateLimit(
   key: string,
-  request: NextRequest,
-  now: number,
-  options: RateLimitOptions,
+  options: RateLimitBucketOptions,
+  fingerprint: string,
 ): Promise<RateLimitResult | null> {
   const client = getSupabaseClient();
   if (!client) {
@@ -163,65 +180,37 @@ async function checkSupabaseRateLimit(
     return null;
   }
 
-  const table = getRateLimitTableName();
   const hashedKey = await hashRateLimitKey(key);
-  const fingerprint = getClientFingerprint(request);
-  const updatedAt = new Date(now).toISOString();
-
-  const { data, error } = await client
-    .from(table)
-    .select("count, reset_at")
-    .eq("key", hashedKey)
-    .maybeSingle();
+  const { data, error } = await client.rpc("increment_rate_limit", {
+    p_key: hashedKey,
+    p_action: options.action,
+    p_session_id: options.sessionId,
+    p_fingerprint: fingerprint,
+    p_window_ms: options.windowMs,
+    p_table: getRateLimitTable(),
+  });
 
   if (error) {
-    warnAboutMapFallback("supabase-read-failed", error);
+    warnAboutMapFallback("supabase-rpc-failed", error);
     return null;
   }
 
-  const row = normalizeSupabaseRow(data);
+  const row = normalizeSupabaseRow(Array.isArray(data) ? data[0] : data);
   const resetAt = row ? getRowResetAt(row) : null;
-
-  if (!row || resetAt === null || resetAt <= now) {
-    const nextResetAt = now + options.windowMs;
-    const { error: upsertError } = await client.from(table).upsert(
-      {
-        key: hashedKey,
-        action: options.action,
-        session_id: options.sessionId,
-        fingerprint,
-        count: 1,
-        reset_at: new Date(nextResetAt).toISOString(),
-        updated_at: updatedAt,
-      },
-      { onConflict: "key" },
-    );
-
-    if (upsertError) {
-      warnAboutMapFallback("supabase-write-failed", upsertError);
-      return null;
-    }
-    return { allowed: true, retryAfterSeconds: 0, storage: "supabase" };
+  if (!row || resetAt === null) {
+    warnAboutMapFallback("supabase-rpc-empty");
+    return null;
   }
 
   const count = getRowCount(row);
-  if (count >= options.limit) {
+  if (count > options.limit) {
     return {
       allowed: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+      retryAfterSeconds: Math.max(1, Math.ceil((resetAt - Date.now()) / 1000)),
       storage: "supabase",
     };
   }
 
-  const { error: updateError } = await client
-    .from(table)
-    .update({ count: count + 1, updated_at: updatedAt })
-    .eq("key", hashedKey);
-
-  if (updateError) {
-    warnAboutMapFallback("supabase-write-failed", updateError);
-    return null;
-  }
   return { allowed: true, retryAfterSeconds: 0, storage: "supabase" };
 }
 
@@ -243,6 +232,31 @@ export async function checkRateLimitAsync(
   pruneExpired(now);
 
   const key = buildRateLimitKey(request, options);
-  const supabaseResult = await checkSupabaseRateLimit(key, request, now, options);
+  const supabaseResult = await checkSupabaseRateLimit(
+    key,
+    options,
+    getClientFingerprint(request),
+  );
   return supabaseResult ?? checkMapRateLimit(key, now, options);
+}
+
+export async function checkKeyedRateLimitAsync(
+  options: KeyedRateLimitOptions,
+): Promise<RateLimitResult> {
+  const now = Date.now();
+  pruneExpired(now);
+
+  const key = `${options.action}:keyed:${options.key}`;
+  const bucketOptions = {
+    action: options.action,
+    sessionId: "keyed",
+    limit: options.limit,
+    windowMs: options.windowMs,
+  };
+  const supabaseResult = await checkSupabaseRateLimit(
+    key,
+    bucketOptions,
+    "keyed",
+  );
+  return supabaseResult ?? checkMapRateLimit(key, now, bucketOptions);
 }

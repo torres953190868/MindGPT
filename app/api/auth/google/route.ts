@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { buildAuthCallbackUrl } from "@/lib/server/auth-redirect";
-import { HttpError, jsonWithSession, safeErrorWithSession } from "@/lib/server/http";
-import { assertValidRequestOrigin } from "@/lib/server/security";
-import { getOrCreateSession } from "@/lib/server/session";
+import { HttpError, jsonWithSession } from "@/lib/server/http";
+import { enforceAuthRateLimits, handleAuthRoute } from "@/lib/server/auth-route";
+import { getClientIp } from "@/lib/server/rate-limit";
 import { createSupabaseCookieClient } from "@/lib/supabase/server";
 import { parseJsonBody } from "@/lib/server/validation";
 
@@ -12,15 +12,18 @@ const googleAuthSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  const session = getOrCreateSession(request);
-
-  try {
-    assertValidRequestOrigin(request, {
-      allowMissingOrigin: process.env.NODE_ENV !== "production",
-    });
+  return handleAuthRoute(request, async (session) => {
     const { next } = await parseJsonBody(request, googleAuthSchema, {
       maxBytes: 4 * 1024,
     });
+    await enforceAuthRateLimits([
+      {
+        action: "auth-google-ip",
+        key: getClientIp(request),
+        limit: 20,
+        windowMs: 10 * 60_000,
+      },
+    ]);
     const supabase = await createSupabaseCookieClient();
     const redirectTo = buildAuthCallbackUrl(request.url, next);
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -36,7 +39,5 @@ export async function POST(request: NextRequest) {
     }
 
     return jsonWithSession({ url: data.url }, session);
-  } catch (error) {
-    return safeErrorWithSession(error, session);
-  }
+  });
 }

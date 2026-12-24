@@ -83,4 +83,17 @@ describe("admin user storage guard", () => {
     expect((error as HttpError).code).toBe("ADMIN_PASSWORD_INVALID");
     expect(getSupabaseAdminClientMock).not.toHaveBeenCalled();
   });
+
+  it("rejects common passwords with PASSWORD_TOO_WEAK", async () => {
+    hasSupabaseServerConfigMock.mockReturnValue(true);
+
+    const error = await resetAdminUserPassword("user_test", "password1").catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(400);
+    expect((error as HttpError).code).toBe("PASSWORD_TOO_WEAK");
+    expect(getSupabaseAdminClientMock).not.toHaveBeenCalled();
+  });
 });
