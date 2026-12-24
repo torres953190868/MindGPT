@@ -98,8 +98,8 @@ Auth is resolved by `getBranchMindAuthContext()`:
   sign-up, magic links, and email password recovery are disabled; administrators
   can reset passwords from `/admin/users`.
 - Changing a password requires the current password for email/password users.
-  OAuth-only users may set one within ten minutes of signing in. Successful
-  changes attempt to revoke other sessions.
+  OAuth-only users may set one within ten minutes of authenticating the current
+  session. Successful changes attempt to revoke other sessions.
 - Without Supabase, the app uses an HTTP-only local session cookie.
 
 Mutation routes validate request origins, parse bodies with Zod schemas, and apply rate limits. Supabase rate limits increment atomically through the service-role-only `increment_rate_limit` RPC; auth limits use shared IP, account-email, or user-id keys instead of session and user-agent fingerprints. Rate limiting falls back to an in-memory map when the RPC is unavailable.

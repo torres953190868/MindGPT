@@ -17,6 +17,7 @@ const deleteUserMock = vi.hoisted(() => vi.fn());
 const updateUserMock = vi.hoisted(() => vi.fn());
 const signOutMock = vi.hoisted(() => vi.fn());
 const getUserMock = vi.hoisted(() => vi.fn());
+const getClaimsMock = vi.hoisted(() => vi.fn());
 const exchangeCodeForSessionMock = vi.hoisted(() => vi.fn());
 const tryMigrateAnonymousDataToUserMock = vi.hoisted(() => vi.fn());
 const authOriginEnvKeys = [
@@ -135,6 +136,7 @@ describe("auth routes", () => {
     updateUserMock.mockReset();
     signOutMock.mockReset();
     getUserMock.mockReset();
+    getClaimsMock.mockReset();
     exchangeCodeForSessionMock.mockReset();
     tryMigrateAnonymousDataToUserMock.mockReset();
     tryMigrateAnonymousDataToUserMock.mockResolvedValue({
@@ -150,6 +152,7 @@ describe("auth routes", () => {
         signInWithPassword: signInWithPasswordMock,
         updateUser: updateUserMock,
         getUser: getUserMock,
+        getClaims: getClaimsMock,
         signOut: signOutMock,
         exchangeCodeForSession: exchangeCodeForSessionMock,
       },
@@ -728,7 +731,20 @@ describe("auth routes", () => {
           email: "learner@example.com",
           app_metadata: { providers: ["google"] },
           identities: [{ provider: "google" }],
-          last_sign_in_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 5 * 60_000) / 1_000),
+            },
+          ],
         },
       },
       error: null,
@@ -748,7 +764,7 @@ describe("auth routes", () => {
     expect(updateUserMock).toHaveBeenCalledWith({ password: "new uncommon phrase" });
   });
 
-  it("requires OAuth-only users to reauthenticate after stale sign-in", async () => {
+  it("requires OAuth-only users to reauthenticate after stale session authentication", async () => {
     getUserMock.mockResolvedValue({
       data: {
         user: {
@@ -756,7 +772,139 @@ describe("auth routes", () => {
           email: "learner@example.com",
           app_metadata: { providers: ["google"] },
           identities: [{ provider: "google" }],
-          last_sign_in_at: new Date(Date.now() - 11 * 60_000).toISOString(),
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 11 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it("requires reauthentication when the user signed in recently on another session", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+          last_sign_in_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 11 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it("requires reauthentication when the verified claims belong to another user", async () => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "different_user",
+          amr: [
+            {
+              method: "oauth",
+              timestamp: Math.floor((Date.now() - 2 * 60_000) / 1_000),
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+    const { POST } = await import("@/app/api/auth/update-password/route");
+
+    const response = await POST(
+      createJsonRequest("https://branchmind.example/api/auth/update-password", {
+        password: "new uncommon phrase",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("REAUTH_REQUIRED");
+    expect(updateUserMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["string-only", ["oauth"]],
+  ])("requires reauthentication when claims.amr is %s", async (_, amr) => {
+    getUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: "user_oauth",
+          email: "learner@example.com",
+          app_metadata: { providers: ["google"] },
+          identities: [{ provider: "google" }],
+        },
+      },
+      error: null,
+    });
+    getClaimsMock.mockResolvedValue({
+      data: {
+        claims: {
+          sub: "user_oauth",
+          ...(amr === undefined ? {} : { amr }),
         },
       },
       error: null,

@@ -323,7 +323,7 @@ npm run e2e
   - New passwords reject common passwords and values made from one repeated character. Existing users may continue signing in with their existing passwords.
   - Sign-up rejects passwords matching the account name, case-insensitively.
   - Public email sign-up, magic-link sign-in, and email password recovery routes are removed. Administrators can reset passwords from `/admin/users`.
-  - Updating a password requires the current password for email/password accounts. OAuth-only users must have signed in within the last ten minutes. Successful changes attempt to revoke all other sessions.
+  - Updating a password requires the current password for email/password accounts. OAuth-only users need a verified current-session authentication within the last ten minutes. Successful changes attempt to revoke all other sessions.
   - Existing Supabase email users can sign in by typing their email as the account name.
   - Without Supabase, a local HTTP-only session cookie is used.
 - **Session cookie:** `branchmind_session` is `httpOnly`, `sameSite: "lax"`, and `secure` in production.

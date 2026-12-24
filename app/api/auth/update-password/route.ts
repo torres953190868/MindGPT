@@ -69,12 +69,31 @@ export async function POST(request: NextRequest) {
         });
       }
     } else {
-      const lastSignInAt = Date.parse(user.last_sign_in_at ?? "");
-      const timeSinceSignIn = Date.now() - lastSignInAt;
+      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+      const claims = claimsData?.claims;
+      const amr = claims?.amr;
+      const authTimestamps = Array.isArray(amr)
+        ? amr.flatMap((entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            "timestamp" in entry &&
+            typeof entry.timestamp === "number" &&
+            Number.isFinite(entry.timestamp)
+              ? [entry.timestamp]
+              : [],
+          )
+        : [];
+      const authenticatedAt =
+        Array.isArray(amr) && amr.length > 0 && authTimestamps.length === amr.length
+          ? Math.max(...authTimestamps) * 1_000
+          : Number.NaN;
+      const timeSinceAuthentication = Date.now() - authenticatedAt;
       if (
-        !Number.isFinite(lastSignInAt) ||
-        timeSinceSignIn < 0 ||
-        timeSinceSignIn > 10 * 60_000
+        claimsError ||
+        claims?.sub !== user.id ||
+        !Number.isFinite(authenticatedAt) ||
+        timeSinceAuthentication < 0 ||
+        timeSinceAuthentication > 10 * 60_000
       ) {
         throw new HttpError("Please sign in again before setting a password.", {
           code: "REAUTH_REQUIRED",
