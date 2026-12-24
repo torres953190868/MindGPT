@@ -107,8 +107,6 @@ export function AuthCredentialsForm({
       pendingLabel: copy.auth.creatingAccount,
     },
   }[mode];
-  const needsAccountName = true;
-  const needsPassword = true;
   const needsConfirmation = mode === "sign-up";
   const [accountName, setAccountName] = useState("");
   const [password, setPassword] = useState("");
@@ -160,7 +158,7 @@ export function AuthCredentialsForm({
 
   function validateForm() {
     const trimmedAccountName = accountName.trim();
-    if (needsAccountName && !trimmedAccountName) {
+    if (!trimmedAccountName) {
       return copy.auth.validationAccountRequired;
     }
     if (mode === "sign-up" && trimmedAccountName.length < 3) {
@@ -172,8 +170,8 @@ export function AuthCredentialsForm({
     if (mode === "sign-up" && !/^[a-z0-9._-]+$/i.test(trimmedAccountName)) {
       return copy.auth.validationAccountChars;
     }
-    if (needsPassword && password.length < 8) return copy.auth.validationPasswordShort;
-    if (needsPassword && password.length > 128) return copy.auth.validationPasswordLong;
+    if (password.length < 8) return copy.auth.validationPasswordShort;
+    if (password.length > 128) return copy.auth.validationPasswordLong;
     if (needsConfirmation && password !== confirmPassword) {
       return copy.auth.validationPasswordMismatch;
     }
@@ -194,7 +192,7 @@ export function AuthCredentialsForm({
     setStatus(null);
 
     try {
-      if (needsAccountName) writeRememberedAuthAccountName(accountName);
+      writeRememberedAuthAccountName(accountName);
 
       if (mode === "sign-in") {
         const result = await postJson(
@@ -269,68 +267,64 @@ export function AuthCredentialsForm({
       </div>
 
       <form onSubmit={handleSubmit} className="mt-5 space-y-3">
-        {needsAccountName && (
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-black text-neutral-800">
+            {copy.auth.accountName}
+          </span>
+          <span className="relative block">
+            <UserRound
+              aria-hidden="true"
+              size={17}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
+            />
+            <input
+              type="text"
+              value={accountName}
+              onChange={(event) => setAccountName(event.target.value)}
+              autoComplete="username"
+              disabled={isSubmitting}
+              data-testid="auth-account-name-input"
+              className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
+            />
+          </span>
+        </label>
+
+        <div>
           <label className="block">
             <span className="mb-1.5 block text-sm font-black text-neutral-800">
-              {copy.auth.accountName}
+              {copy.auth.password}
             </span>
             <span className="relative block">
-              <UserRound
+              <LockKeyhole
                 aria-hidden="true"
                 size={17}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
               />
               <input
-                type="text"
-                value={accountName}
-                onChange={(event) => setAccountName(event.target.value)}
-                autoComplete="username"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
                 disabled={isSubmitting}
-                data-testid="auth-account-name-input"
-                className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
+                data-testid="auth-password-input"
+                className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-12 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((visible) => !visible)}
+                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-neutral-600 transition hover:bg-brand-50"
+                aria-label={showPassword ? copy.auth.hidePassword : copy.auth.showPassword}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
             </span>
           </label>
-        )}
-
-        {needsPassword && (
-          <div>
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-black text-neutral-800">
-                {copy.auth.password}
-              </span>
-              <span className="relative block">
-                <LockKeyhole
-                  aria-hidden="true"
-                  size={17}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
-                />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
-                  disabled={isSubmitting}
-                  data-testid="auth-password-input"
-                  className="h-11 w-full rounded-[16px] border border-neutral-200 bg-white pl-10 pr-12 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((visible) => !visible)}
-                  className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-neutral-600 transition hover:bg-brand-50"
-                  aria-label={showPassword ? copy.auth.hidePassword : copy.auth.showPassword}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </span>
-            </label>
-            {mode === "sign-in" && (
-              <p className="mt-1.5 text-xs font-semibold text-neutral-600">
-                {copy.auth.forgotPasswordHint}
-              </p>
-            )}
-          </div>
-        )}
+          {mode === "sign-in" && (
+            <p className="mt-1.5 text-xs font-semibold text-neutral-600">
+              {copy.auth.forgotPasswordHint}
+            </p>
+          )}
+        </div>
 
         {needsConfirmation && (
           <label className="block">

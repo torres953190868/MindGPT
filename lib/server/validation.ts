@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PASSWORD_TOO_WEAK_MESSAGE } from "@/lib/server/auth-password";
 
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
 
@@ -117,8 +118,7 @@ export async function parseJsonBody<TSchema extends z.ZodType>(
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     const weakPassword = parsed.error.issues.some(
-      (issue) =>
-        issue.message === "Password is too common. Choose a less predictable password.",
+      (issue) => issue.message === PASSWORD_TOO_WEAK_MESSAGE,
     );
     throw new RequestValidationError("Request body failed validation.", {
       code: weakPassword ? "PASSWORD_TOO_WEAK" : "VALIDATION_FAILED",

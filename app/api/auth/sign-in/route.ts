@@ -57,9 +57,9 @@ export async function POST(request: NextRequest) {
       {
         ok: true,
         next: sanitizeAuthNext(next),
-      migration,
-    },
-    session,
-  );
+        migration,
+      },
+      session,
+    );
   });
 }
