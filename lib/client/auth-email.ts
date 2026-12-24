@@ -26,6 +26,3 @@ export function writeRememberedAuthAccountName(accountName: string | null | unde
     }
   }
 }
-
-export const readRememberedAuthEmail = readRememberedAuthAccountName;
-export const writeRememberedAuthEmail = writeRememberedAuthAccountName;

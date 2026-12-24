@@ -3,6 +3,7 @@ import { getBranchMindAuthContext, getOptionalSupabaseUser } from "@/lib/server/
 import {
   getSupabaseUserAccountName,
   getSupabaseUserPublicEmail,
+  userHasPasswordIdentity,
 } from "@/lib/server/auth-password";
 import { HttpError, jsonWithSession, safeErrorWithSession } from "@/lib/server/http";
 import {
@@ -53,6 +54,7 @@ export type AccountDto = {
   languagePreference: BranchMindLanguage;
   authMode: "supabase" | "local" | "guest";
   authConfigured: boolean;
+  hasPassword: boolean;
   plan: string;
   subscriptionStatus: string | null;
   usage: {
@@ -79,6 +81,7 @@ async function getFileAccountData(sessionId: string): Promise<AccountDto> {
     languagePreference: DEFAULT_LANGUAGE,
     authMode: "local",
     authConfigured: false,
+    hasPassword: false,
     plan: "unlimited",
     subscriptionStatus: "inactive",
     usage: {
@@ -94,6 +97,8 @@ type SupabaseAccountUser = {
   id: string;
   email?: string | null;
   user_metadata?: Record<string, unknown> | null;
+  app_metadata?: Record<string, unknown> | null;
+  identities?: Array<{ provider?: string }> | null;
 };
 
 async function getSupabaseAccountData(user: SupabaseAccountUser): Promise<AccountDto> {
@@ -140,6 +145,7 @@ async function getSupabaseAccountData(user: SupabaseAccountUser): Promise<Accoun
     languagePreference: planInfo.languagePreference,
     authMode: "supabase",
     authConfigured: true,
+    hasPassword: userHasPasswordIdentity(user),
     plan: planInfo.plan,
     subscriptionStatus: planInfo.subscriptionStatus,
     usage: {
@@ -164,6 +170,7 @@ export async function GET(request: NextRequest) {
           languagePreference: DEFAULT_LANGUAGE,
           authMode: "local",
           authConfigured: false,
+          hasPassword: false,
           plan: "unlimited",
           subscriptionStatus: "inactive",
           usage: {
@@ -188,6 +195,7 @@ export async function GET(request: NextRequest) {
             languagePreference: DEFAULT_LANGUAGE,
             authMode: "guest",
             authConfigured: true,
+            hasPassword: false,
             plan: DEFAULT_ACCOUNT_PLAN,
             subscriptionStatus: "inactive",
             usage: {

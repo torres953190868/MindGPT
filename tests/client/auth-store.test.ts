@@ -18,6 +18,7 @@ const account: AccountDto = {
   languagePreference: "zh",
   authMode: "supabase",
   authConfigured: true,
+  hasPassword: true,
   plan: "pro",
   subscriptionStatus: "active",
   usage: {

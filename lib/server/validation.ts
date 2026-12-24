@@ -116,8 +116,12 @@ export async function parseJsonBody<TSchema extends z.ZodType>(
 
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
+    const weakPassword = parsed.error.issues.some(
+      (issue) =>
+        issue.message === "Password is too common. Choose a less predictable password.",
+    );
     throw new RequestValidationError("Request body failed validation.", {
-      code: "VALIDATION_FAILED",
+      code: weakPassword ? "PASSWORD_TOO_WEAK" : "VALIDATION_FAILED",
       issues: formatZodIssues(parsed.error),
     });
   }

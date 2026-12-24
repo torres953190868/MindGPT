@@ -21,6 +21,25 @@ test.describe("authentication pages", () => {
     );
   });
 
+  test("shows a localized rate-limit message", async ({ page }) => {
+    await page.route("**/api/auth/sign-in", async (route) => {
+      await route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Too many requests." }),
+      });
+    });
+
+    await page.goto("/auth/sign-in");
+    await page.getByTestId("auth-account-name-input").fill("learner@example.com");
+    await page.getByTestId("auth-password-input").fill("correct horse battery");
+    await page.getByTestId("auth-submit-button").click();
+
+    await expect(page.getByTestId("auth-error")).toHaveText(
+      "Too many requests. Please try again later.",
+    );
+  });
+
   test("signs in and returns to the requested page", async ({ page }) => {
     await page.route("**/api/auth/sign-in", async (route) => {
       await route.fulfill({
@@ -47,6 +66,9 @@ test.describe("authentication pages", () => {
     });
 
     await page.goto("/auth/sign-in?next=/projects%3Fwelcome%3D1");
+    await expect(
+      page.getByText("Forgot your password? Ask an administrator to reset it."),
+    ).toBeVisible();
     await page.getByTestId("auth-account-name-input").fill("learner@example.com");
     await page.getByTestId("auth-password-input").fill("correct horse battery");
     const [signInResponse] = await Promise.all([

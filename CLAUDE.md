@@ -50,7 +50,6 @@ Auth, origin, and project storage:
 - `NEXT_PUBLIC_SUPABASE_URL` - Required in production for Supabase-backed auth/storage.
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` - Required for Supabase client helpers.
 - `SUPABASE_SERVICE_ROLE_KEY` - Required for server-side Supabase repositories.
-- `RATE_LIMIT_TABLE` - Optional Supabase rate-limit table name override, defaults to `rate_limits`.
 - `BRANCHMIND_PROJECTS_BACKEND` - Optional, `auto` by default. Values: `auto`, `file`, `supabase`.
 - `BRANCHMIND_ALLOW_FILE_STORE_IN_PRODUCTION` - Only for production smoke tests that intentionally use file storage.
 
@@ -93,12 +92,17 @@ Auth is resolved by `getBranchMindAuthContext()`:
 - With Supabase configured, confirmed Supabase users are required.
 - BranchMind account-name/password registration uses Supabase Auth admin user
   creation with internally mapped emails under `users.branchmind.invalid`.
-  Existing Supabase email users can still sign in by entering their email as the
-  account name. Public email sign-up, magic links, and email password recovery
-  are disabled.
+  New passwords reject common and repeated-character values. Existing users
+  with older passwords can still sign in. Existing Supabase email users can
+  still sign in by entering their email as the account name. Public email
+  sign-up, magic links, and email password recovery are disabled; administrators
+  can reset passwords from `/admin/users`.
+- Changing a password requires the current password for email/password users.
+  OAuth-only users may set one within ten minutes of signing in. Successful
+  changes attempt to revoke other sessions.
 - Without Supabase, the app uses an HTTP-only local session cookie.
 
-Mutation routes validate request origins, parse bodies with Zod schemas, and apply rate limits. Rate limiting uses Supabase when possible and falls back to an in-memory map.
+Mutation routes validate request origins, parse bodies with Zod schemas, and apply rate limits. Supabase rate limits increment atomically through the service-role-only `increment_rate_limit` RPC; auth limits use shared IP, account-email, or user-id keys instead of session and user-agent fingerprints. Rate limiting falls back to an in-memory map when the RPC is unavailable.
 
 ### AI Flow
 
@@ -171,7 +175,8 @@ Indexed PDFs can also be attached from the BranchMind composer. Attached documen
 - `/projects` - Project list with search, delete, import/export, and account entry points.
 - `/workspace/[projectId]` - Main BranchMind workspace.
 - `/reader` - PDF reader and RAG query UI.
-- `/auth/sign-in`, `/auth/sign-up`, `/auth/reset-password` - Supabase Auth UI.
+- `/auth/sign-in`, `/auth/sign-up` - Supabase Auth UI.
+- `/auth/reset-password` - Redirects to `/settings/account`.
 - `/auth/forgot-password` - Redirects to sign-in because email recovery is disabled.
 - `/auth/callback` - Supabase Auth callback route.
 - `/settings/account`, `/settings/appearance`, `/settings/usage`, `/settings/billing` - Account, theme, usage, and billing-plan UI.
@@ -200,7 +205,7 @@ Indexed PDFs can also be attached from the BranchMind composer. Attached documen
 - `components/admin/AdminModelsClient.tsx` - Admin UI for LLM providers, models, and route defaults/fallbacks.
 - `components/admin/AdminBugReportsClient.tsx` - Admin bug report triage UI.
 
-Account APIs include `/api/account` (including DELETE for account deletion), `/api/account/usage`, `/api/auth/update-password`, and the existing sign-in/sign-up/logout/session routes. `/api/health` is a lightweight health check for uptime probes. Bug reports are submitted through `/api/bug-reports`; admin review uses `/api/admin/bug-reports`.
+Account APIs include `/api/account` (including DELETE for account deletion and `hasPassword` identity metadata), `/api/account/usage`, `/api/auth/update-password`, and the existing sign-in/sign-up/logout/session routes. `/api/auth/magic-link` and `/api/auth/forgot-password` are removed; password recovery is handled by administrators. `/api/health` is a lightweight health check for uptime probes. Bug reports are submitted through `/api/bug-reports`; admin review uses `/api/admin/bug-reports`.
 
 ### Graph Layout (lib/graph.ts)
 
@@ -227,6 +232,10 @@ PDF/RAG migrations:
 - `20260516010000_pdf_rag_diagnostics.sql`
 - `20260524000000_pdf_rag_queued_status.sql`
 - `20260711000000_pdf_rag_document_content_hash.sql`
+
+Auth/rate-limit migrations:
+
+- `20261224000000_rate_limit_atomic_increment.sql`
 
 Run all migrations before using Supabase-backed storage in production. The later migrations add user plans/usage tables, admin LLM routing tables, bug report storage and the `branchmind-bug-attachments` bucket, queued PDF statuses, message citations, and Gemini LLM seed data.
 

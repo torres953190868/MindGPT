@@ -1,44 +1,39 @@
 import type { NextRequest } from "next/server";
 import { sanitizeAuthNext } from "@/lib/server/auth-redirect";
 import {
-  checkAuthRateLimit,
   getAuthEmailForAccountName,
-  getAuthRouteSession,
   signInAuthSchema,
 } from "@/lib/server/auth-password";
 import { isSupabaseUserEmailConfirmed } from "@/lib/server/auth";
 import { tryMigrateAnonymousDataToUser } from "@/lib/server/account-migration";
-import { HttpError, jsonWithSession, safeErrorWithSession } from "@/lib/server/http";
-import { assertValidRequestOrigin } from "@/lib/server/security";
+import { HttpError, jsonWithSession } from "@/lib/server/http";
+import { enforceAuthRateLimits, handleAuthRoute } from "@/lib/server/auth-route";
+import { getClientIp } from "@/lib/server/rate-limit";
 import { createSupabaseCookieClient } from "@/lib/supabase/server";
 import { parseJsonBody } from "@/lib/server/validation";
 
 export async function POST(request: NextRequest) {
-  const session = getAuthRouteSession(request);
-
-  try {
-    assertValidRequestOrigin(request, {
-      allowMissingOrigin: process.env.NODE_ENV !== "production",
-    });
-
-    const rateLimit = await checkAuthRateLimit(request, session, "auth-sign-in");
-    if (!rateLimit.allowed) {
-      return jsonWithSession(
-        { error: "Too many requests." },
-        session,
-        {
-          status: 429,
-          headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
-        },
-      );
-    }
-
+  return handleAuthRoute(request, async (session) => {
     const { accountName, password, next } = await parseJsonBody(
       request,
       signInAuthSchema,
       { maxBytes: 8 * 1024 },
     );
     const authEmail = getAuthEmailForAccountName(accountName);
+    await enforceAuthRateLimits([
+      {
+        action: "auth-sign-in-ip",
+        key: getClientIp(request),
+        limit: 20,
+        windowMs: 10 * 60_000,
+      },
+      {
+        action: "auth-sign-in-account",
+        key: authEmail,
+        limit: 10,
+        windowMs: 15 * 60_000,
+      },
+    ]);
     const supabase = await createSupabaseCookieClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email: authEmail,
@@ -62,11 +57,9 @@ export async function POST(request: NextRequest) {
       {
         ok: true,
         next: sanitizeAuthNext(next),
-        migration,
-      },
-      session,
-    );
-  } catch (error) {
-    return safeErrorWithSession(error, session);
-  }
+      migration,
+    },
+    session,
+  );
+  });
 }

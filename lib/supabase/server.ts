@@ -70,6 +70,15 @@ export function createSupabaseAdminClient(config = requireSupabaseServerConfig()
   });
 }
 
+export function createSupabaseEphemeralAuthClient(config = requireSupabaseServerConfig()) {
+  return createClient<Database>(config.url, config.anonKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+}
+
 export function getSupabaseAdminClient() {
   adminClient ??= createSupabaseAdminClient();
   return adminClient;

@@ -1712,6 +1712,16 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      increment_rate_limit: {
+        Args: {
+          p_key: string;
+          p_action: string;
+          p_session_id: string;
+          p_fingerprint: string;
+          p_window_ms: number;
+        };
+        Returns: { count: number; reset_at: string }[];
+      };
       increment_daily_ai_usage: {
         Args: { p_user_id: string };
         Returns: number;
