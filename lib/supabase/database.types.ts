@@ -1719,6 +1719,7 @@ export type Database = {
           p_session_id: string;
           p_fingerprint: string;
           p_window_ms: number;
+          p_table?: string;
         };
         Returns: { count: number; reset_at: string }[];
       };

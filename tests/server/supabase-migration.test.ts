@@ -174,10 +174,17 @@ describe("Supabase foundation migration", () => {
     );
     expect(rateLimitAtomicIncrementMigration).toContain("on conflict (key) do update set");
     expect(rateLimitAtomicIncrementMigration).toContain(
-      "when rate_limits.reset_at <= now() then 1",
+      "when rate_limit_row.reset_at <= now() then 1",
     );
     expect(rateLimitAtomicIncrementMigration).toContain(
-      "revoke all on function public.increment_rate_limit(text, text, text, text, integer)",
+      "p_table text default 'rate_limits'",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain("insert into public.%I as rate_limit_row");
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "revoke all on function public.increment_rate_limit(",
+    );
+    expect(rateLimitAtomicIncrementMigration).toContain(
+      "text, text, text, text, integer, text",
     );
     expect(rateLimitAtomicIncrementMigration).toContain("to service_role");
   });

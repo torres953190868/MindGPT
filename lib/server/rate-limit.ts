@@ -152,6 +152,10 @@ function getRowCount(row: SupabaseRateLimitRow) {
   return Number.isFinite(count) && count >= 0 ? count : 0;
 }
 
+function getRateLimitTable() {
+  return process.env.RATE_LIMIT_TABLE ?? "rate_limits";
+}
+
 async function hashRateLimitKey(key: string) {
   if (typeof globalThis.crypto?.subtle?.digest !== "function") return key;
 
@@ -183,6 +187,7 @@ async function checkSupabaseRateLimit(
     p_session_id: options.sessionId,
     p_fingerprint: fingerprint,
     p_window_ms: options.windowMs,
+    p_table: getRateLimitTable(),
   });
 
   if (error) {

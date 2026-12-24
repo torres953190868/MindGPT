@@ -134,6 +134,7 @@ describe("rate-limit helper", () => {
       p_session_id: "keyed",
       p_fingerprint: "keyed",
       p_window_ms: options.windowMs,
+      p_table: "rate_limits",
     });
     expect(rpcMock.mock.calls[0][1].p_key).toBe(rpcMock.mock.calls[1][1].p_key);
   });
@@ -176,8 +177,39 @@ describe("rate-limit helper", () => {
       p_session_id: options.sessionId,
       p_fingerprint: "local:vitest",
       p_window_ms: options.windowMs,
+      p_table: "rate_limits",
     });
     expect(rpcMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the configured rate-limit table to the atomic Supabase RPC", async () => {
+    vi.resetModules();
+    vi.stubEnv("SUPABASE_URL", "https://supabase.example");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role");
+    vi.stubEnv("RATE_LIMIT_TABLE", "custom_rate_limits");
+    rpcMock.mockResolvedValue({
+      data: [{ count: 1, reset_at: "2026-01-01T00:01:00.000Z" }],
+      error: null,
+    });
+    createClientMock.mockReturnValue({ rpc: rpcMock });
+    const { checkRateLimitAsync: checkRpcRateLimit } =
+      await import("@/lib/server/rate-limit");
+
+    await checkRpcRateLimit(request(), {
+      action: "unit-rate-limit-custom-table",
+      sessionId: "session-custom-table",
+      limit: 2,
+      windowMs: 60_000,
+    });
+
+    expect(rpcMock).toHaveBeenCalledWith("increment_rate_limit", {
+      p_key: expect.any(String),
+      p_action: "unit-rate-limit-custom-table",
+      p_session_id: "session-custom-table",
+      p_fingerprint: "local:vitest",
+      p_window_ms: 60_000,
+      p_table: "custom_rate_limits",
+    });
   });
 
   it("falls back to the in-memory map when the atomic Supabase RPC fails", async () => {
